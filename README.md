@@ -1,4 +1,4 @@
-![VanillaPlusSuite Banner](assets/header.png)
+![VanillaPlusSuite Banner](assets/header2.png)
 
 # VanillaPlusSuite
 
