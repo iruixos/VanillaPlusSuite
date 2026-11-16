@@ -1,0 +1,16 @@
+chapter:
+  title: "Plugins & Features"
+  index: ["Plugins", "VanillaPlusSuite"]
+  pages:
+    - title: "Quality of Life"
+      index: ["Quality of Life"]
+      content: |
+        # Plugins
+        VanillaPlusSuite adds optional conveniences for survival.
+        Visit [Documentation](https://help.iruixos.com) to learn more.
+    - title: "Useful Commands"
+      index: ["Commands"]
+      content: |
+        # Commands
+        Use `/vps book` to read the current handbook.
+        Ask an admin about additional commands.

@@ -132,7 +132,7 @@ public final class MobSilencing implements Listener {
 
     private void notify(Player player, String text) {
         if (plugin.getConfig().getBoolean("mob-silencing.notify-player", true)) {
-            player.sendMessage(ChatColor.GRAY + "[Vanilla+] " + ChatColor.YELLOW + text);
+            PluginMessages.send(player, text);
         }
     }
 

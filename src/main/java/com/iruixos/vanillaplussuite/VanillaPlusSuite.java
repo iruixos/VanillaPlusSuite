@@ -33,7 +33,7 @@ import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.ChatColor;
 import java.util.*;
 
-public final class VanillaPlusSuite extends JavaPlugin implements Listener, CommandExecutor {
+public final class VanillaPlusSuite extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
     private final Map<UUID, Location> deaths = new HashMap<>();
     private final Map<String, Long> notices = new HashMap<>();
     private BukkitTask harvestTask;
@@ -47,13 +47,28 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
     private PersistentPassiveDrops persistentPassiveDrops;
     private MobSilencing mobSilencing;
     private StackableConsumables stackableConsumables;
+    private WelcomeBook welcomeBook;
+    private DeathMessagesConfig deathMessagesConfig;
 
     @Override public void onEnable() {
+        printStartupBanner();
         saveDefaultConfig();
+        deathMessagesConfig = new DeathMessagesConfig(this);
+        try {
+            deathMessagesConfig.reloadAndMigrate();
+            reloadConfig();
+        } catch (Exception e) {
+            getLogger().severe("Unable to load/migrate death message configuration: " + e.getMessage());
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
         signOwnerKey = new NamespacedKey(this, "sign_owner");
         getServer().getPluginManager().registerEvents(this, this);
+        getServer().getPluginManager().registerEvents(new PluginListDisplay(this), this);
         Objects.requireNonNull(getCommand("vps")).setExecutor(this);
+        Objects.requireNonNull(getCommand("vps")).setTabCompleter(this);
         Objects.requireNonNull(getCommand("sign")).setExecutor(this);
+        Objects.requireNonNull(getCommand("sign")).setTabCompleter(this);
         Objects.requireNonNull(getCommand("afk")).setExecutor(this);
         startHarvestTask();
         beeColony = new BeeColonyCooperation(this);
@@ -75,8 +90,10 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         stackableConsumables = new StackableConsumables(this);
         getServer().getPluginManager().registerEvents(stackableConsumables, this);
         stackableConsumables.restart();
+        welcomeBook = new WelcomeBook(this);
+        getServer().getPluginManager().registerEvents(welcomeBook, this);
+        welcomeBook.start();
         verifyWayBridgeIntegration();
-        printStartupBanner();
     }
     /** Always prints a compact banner when the plugin is enabled. */
     private void printStartupBanner() {
@@ -109,6 +126,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         if (persistentPassiveDrops != null) persistentPassiveDrops.stop();
         if (mobSilencing != null) mobSilencing.stop();
         if (stackableConsumables != null) stackableConsumables.stop();
+        if (welcomeBook != null) welcomeBook.stop();
     }
 
     private void cancelAllIronDoorTimers() {
@@ -122,7 +140,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
     }
 
     private boolean on(String module) { return getConfig().getBoolean(module + ".enabled", true); }
-    private void message(Player p, String text) { p.sendMessage(ChatColor.GRAY + "[Vanilla+] " + ChatColor.YELLOW + text); }
+    private void message(Player p, String text) { PluginMessages.send(p, text); }
     private boolean cooldown(String key, int seconds) {
         long now = System.currentTimeMillis();
         if (now - notices.getOrDefault(key, 0L) < seconds * 1000L) return false;
@@ -131,7 +149,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (command.getName().equalsIgnoreCase("afk")) {
             if (!(sender instanceof Player player)) {
-                sender.sendMessage("Only players can use /afk.");
+                PluginMessages.send(sender, "Only players can use /afk.");
                 return true;
             }
             if (args.length != 0) {
@@ -151,11 +169,110 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             return true;
         }
         if (command.getName().equalsIgnoreCase("sign")) return signCommand(sender, args);
-        if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
-            reloadConfig(); startHarvestTask(); cancelAllIronDoorTimers(); if (beeColony != null) beeColony.restart(); if (afkDetection != null) afkDetection.restart(); if (armoredElytras != null) armoredElytras.restart(); if (persistentPassiveDrops != null) persistentPassiveDrops.restart(); if (mobSilencing != null) mobSilencing.restart(); if (stackableConsumables != null) stackableConsumables.restart(); sender.sendMessage("VanillaPlusSuite configuration reloaded."); return true;
+        if (args.length >= 1 && args[0].equalsIgnoreCase("book")) {
+            if (welcomeBook != null) welcomeBook.command(sender, args);
+            return true;
         }
-        sender.sendMessage("Usage: /vps reload"); return true;
+        if (!sender.hasPermission("vanillaplussuite.admin")) { PluginMessages.send(sender, "No permission."); return true; }
+        if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
+            try {
+                deathMessagesConfig.reloadAndMigrate();
+            } catch (Exception e) {
+                PluginMessages.send(sender, "Reload aborted: death-message configuration error. Check console.");
+                getLogger().severe("Death-message configuration reload failed: " + e.getMessage());
+                return true;
+            }
+            reloadConfig(); startHarvestTask(); cancelAllIronDoorTimers(); if (beeColony != null) beeColony.restart(); if (afkDetection != null) afkDetection.restart(); if (armoredElytras != null) armoredElytras.restart(); if (persistentPassiveDrops != null) persistentPassiveDrops.restart(); if (mobSilencing != null) mobSilencing.restart(); if (stackableConsumables != null) stackableConsumables.restart(); if (welcomeBook != null) welcomeBook.reload(); PluginMessages.send(sender, "VanillaPlusSuite configuration reloaded."); return true;
+        }
+        PluginMessages.send(sender, "Usage: /vps reload | /vps book"); return true;
     }
+    // Context-aware /sign completions. Suggestions mirror the permissions and
+    // config checks made by signCommand; the command handler remains authoritative.
+    private static final List<String> SIGN_TEXT_COLORS = List.of(
+            "black", "dark_blue", "dark_green", "dark_aqua", "dark_red",
+            "dark_purple", "gold", "gray", "dark_gray", "blue", "green",
+            "aqua", "red", "light_purple", "yellow", "white");
+    private static final List<String> SIGN_GLOW_COLORS = List.of(
+            "white", "orange", "magenta", "light_blue", "yellow", "lime",
+            "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown",
+            "green", "red", "black", "light_purple", "dark_purple", "gold",
+            "aqua", "dark_aqua", "dark_blue", "dark_green", "dark_red", "dark_gray");
+    private static final List<String> SIGN_LINES = List.of("1", "2", "3", "4");
+
+    private static List<String> matchingCompletions(Collection<String> options, String input) {
+        String prefix = input.toLowerCase(Locale.ROOT);
+        return options.stream().filter(option -> option.toLowerCase(Locale.ROOT).startsWith(prefix))
+                .distinct().sorted().toList();
+    }
+
+    @Override public List<String> onTabComplete(CommandSender sender, Command command,
+                                                  String alias, String[] args) {
+        if (command.getName().equalsIgnoreCase("vps")) {
+            if (args.length == 1) {
+                List<String> options = new ArrayList<>();
+                if (sender.hasPermission("vanillaplussuite.admin")) options.add("reload");
+                if (sender.hasPermission("vanillaplussuite.admin") || (sender instanceof Player && getConfig().getBoolean("welcome-book.commands.allow-players", true))) options.add("book");
+                return matchingCompletions(options, args[0]);
+            }
+            if (args.length >= 2 && args[0].equalsIgnoreCase("book") && welcomeBook != null) return welcomeBook.tab(sender, args);
+            return Collections.emptyList();
+        }
+        if (!command.getName().equalsIgnoreCase("sign")) return Collections.emptyList();
+        if (!(sender instanceof Player player) || args.length == 0
+                || !on("sign-editing")
+                || !getConfig().getBoolean("sign-editing.commands.enabled", true)) {
+            return Collections.emptyList();
+        }
+        boolean named = getConfig().getBoolean("sign-editing.allow-color-codes", true)
+                && player.hasPermission("vanillaplussuite.sign.color");
+        boolean hex = getConfig().getBoolean("sign-editing.allow-hex-colors", false)
+                && player.hasPermission("vanillaplussuite.sign.hex");
+        boolean signCommand = player.hasPermission("vanillaplussuite.sign.command");
+        boolean format = signCommand && getConfig().getBoolean("sign-editing.allow-format-codes", false)
+                && player.hasPermission("vanillaplussuite.sign.format");
+        boolean glow = signCommand && getConfig().getBoolean("sign-editing.allow-glowing-text", true);
+
+        if (args.length == 1) {
+            List<String> actions = new ArrayList<>();
+            actions.add("help");
+            if (named || hex) actions.add("color");
+            if (format) { actions.add("bold"); actions.add("italic"); }
+            if (signCommand) actions.add("reset");
+            if (glow) { actions.add("glow"); actions.add("unglow"); }
+            return matchingCompletions(actions, args[0]);
+        }
+        String action = args[0].toLowerCase(Locale.ROOT);
+        if (action.equals("color")) {
+            if (!named && !hex) return Collections.emptyList();
+            if (args.length == 2) {
+                List<String> colors = new ArrayList<>();
+                if (named) colors.addAll(SIGN_TEXT_COLORS);
+                if (hex) colors.add("#FF69B4"); // Example of supported #RRGGBB input.
+                return matchingCompletions(colors, args[1]);
+            }
+            if (args.length == 3 && isUsableTextColor(args[1], named, hex)) {
+                return matchingCompletions(SIGN_LINES, args[2]);
+            }
+        } else if (action.equals("glow") && glow) {
+            if (args.length == 2) {
+                List<String> colors = new ArrayList<>();
+                if (named) colors.addAll(SIGN_GLOW_COLORS);
+                if (hex) colors.add("#FFAAAA"); // Approximate to nearest dye.
+                return matchingCompletions(colors, args[1]);
+            }
+            // Glow is per-face, not per-line; no line-number suggestions.
+        } else if ((action.equals("bold") || action.equals("italic")) && format
+                || action.equals("reset") && signCommand) {
+            if (args.length == 2) return matchingCompletions(SIGN_LINES, args[1]);
+        }
+        return Collections.emptyList();
+    }
+
+    private static boolean isUsableTextColor(String input, boolean named, boolean hex) {
+        if (hex && input.matches("(?i)#[0-9a-f]{6}")) return true;
+        return named && SIGN_TEXT_COLORS.contains(input.toLowerCase(Locale.ROOT).replace('-', '_'));
+    }
+
     /**
      * Optional WayBridge read-only contract:
      * public boolean isRegisteredSign(org.bukkit.block.Block block)
@@ -221,36 +338,36 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
     // Player-facing help is intentionally split into short, readable lines.
     // Keep this command reference aligned with the signCommand parser below.
     private void sendSignHelp(Player player) {
-        player.sendMessage(ChatColor.DARK_GRAY + "──────── " + ChatColor.GOLD
+        PluginMessages.sendStyled(player, ChatColor.DARK_GRAY + "──────── " + ChatColor.GOLD
                 + "VanillaPlusSuite " + ChatColor.YELLOW + "Sign Commands"
                 + ChatColor.DARK_GRAY + " ────────");
-        player.sendMessage(ChatColor.YELLOW + "/sign color <color> [line]"
+        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign color <color> [line]"
                 + ChatColor.GRAY + " - Set a named or hex text colour.");
-        player.sendMessage(ChatColor.GRAY + "  Examples: " + ChatColor.WHITE
+        PluginMessages.sendStyled(player, ChatColor.GRAY + "  Examples: " + ChatColor.WHITE
                 + "/sign color red" + ChatColor.DARK_GRAY + " | " + ChatColor.WHITE
                 + "/sign color #FF69B4 2");
-        player.sendMessage(ChatColor.YELLOW + "/sign bold [line]"
+        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign bold [line]"
                 + ChatColor.GRAY + " - Toggle bold text.");
-        player.sendMessage(ChatColor.YELLOW + "/sign italic [line]"
+        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign italic [line]"
                 + ChatColor.GRAY + " - Toggle italic text.");
-        player.sendMessage(ChatColor.YELLOW + "/sign reset [line]"
+        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign reset [line]"
                 + ChatColor.GRAY + " - Reset text styling.");
-        player.sendMessage(ChatColor.YELLOW + "/sign glow [color]"
+        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign glow [color]"
                 + ChatColor.GRAY + " - Enable glow, optionally set outline dye.");
-        player.sendMessage(ChatColor.GRAY + "  Examples: " + ChatColor.WHITE
+        PluginMessages.sendStyled(player, ChatColor.GRAY + "  Examples: " + ChatColor.WHITE
                 + "/sign glow light_purple" + ChatColor.DARK_GRAY + " | "
                 + ChatColor.WHITE + "/sign glow #FFAAAA");
-        player.sendMessage(ChatColor.YELLOW + "/sign unglow"
+        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign unglow"
                 + ChatColor.GRAY + " - Disable glowing text.");
-        player.sendMessage(ChatColor.YELLOW + "/sign help"
+        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign help"
                 + ChatColor.GRAY + " - Show this command list.");
-        player.sendMessage(ChatColor.DARK_GRAY + "[line] " + ChatColor.GRAY
+        PluginMessages.sendStyled(player, ChatColor.DARK_GRAY + "[line] " + ChatColor.GRAY
                 + "is optional (1-4); omitted = all lines. Glow affects the whole front face.");
-        player.sendMessage(ChatColor.DARK_GRAY + "Look at an unwaxed sign you own to edit it.");
+        PluginMessages.sendStyled(player, ChatColor.DARK_GRAY + "Look at an unwaxed sign you own to edit it.");
     }
 
     private boolean signCommand(CommandSender sender, String[] args) {
-        if (!(sender instanceof Player player)) { sender.sendMessage("Only players can edit signs."); return true; }
+        if (!(sender instanceof Player player)) { PluginMessages.send(sender, "Only players can edit signs."); return true; }
         if (!on("sign-editing") || !getConfig().getBoolean("sign-editing.commands.enabled", true)) {
             message(player, "Sign commands are disabled."); return true;
         }
@@ -647,7 +764,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         if (e.getEntity() instanceof ItemFrame && e.getDamager() instanceof Player p && !p.isSneaking()) e.setCancelled(true);
     }
     @EventHandler public void onDeath(PlayerDeathEvent e) {
-        DeathMessages.broadcast(this, e, random);
+        DeathMessages.broadcast(deathMessagesConfig.getConfig(), e, random);
         if (!on("grave-coordinates")) return;
         Player p=e.getEntity(); Location l=p.getLocation().clone(); deaths.put(p.getUniqueId(),l);
         // Coordinates are sent privately after respawn, not on death.

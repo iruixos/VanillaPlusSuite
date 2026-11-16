@@ -1,0 +1,9 @@
+chapter:
+  title: "Server Notes"
+  index: ["Notes", "Spawn"]
+  pages:
+    - title: "Helpful Notes"
+      content: |
+        # Useful Notes
+        Add spawn information, community resources, and helpful tips here.
+        This is placeholder text.

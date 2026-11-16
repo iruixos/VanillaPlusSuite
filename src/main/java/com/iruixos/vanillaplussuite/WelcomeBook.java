@@ -1,0 +1,785 @@
+package com.iruixos.vanillaplussuite;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
+import org.bukkit.Bukkit;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Item;
+import org.bukkit.entity.Player;
+import org.bukkit.entity.ItemFrame;
+import org.bukkit.event.world.ChunkLoadEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.block.BlockState;
+import org.bukkit.block.Container;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.meta.BlockStateMeta;
+import org.bukkit.Chunk;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.ItemDespawnEvent;
+import org.bukkit.event.entity.ItemMergeEvent;
+import org.bukkit.event.entity.ItemSpawnEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.inventory.ItemRarity;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.BookMeta;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.ConfigurationSection;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** A self-contained, config-driven, click-to-navigate handbook. No offline inventory edits. */
+final class WelcomeBook implements Listener {
+    private static final String FOLDER = "welcomebook/";
+    private static final String MAIN_FILE = "config-welcomebook.yml";
+    private static final Pattern FILE_ID = Pattern.compile("[a-z0-9]+");
+    private static final Pattern CHAPTER_FILE = Pattern.compile("config-welcomebook-([a-z0-9]+)\\.yml");
+    private static final Pattern INLINE = Pattern.compile("\\[([^]\\n]+)]\\(([^)\\n]+)\\)|\\*\\*([^*\\n]+)\\*\\*|~~([^~\\n]+)~~|\\*([^*\\n]+)\\*|`([^`\\n]+)`");
+    private static final int MAX_BOOK_PAGES = 95;
+    private static final int CHAPTER_BODY_CHARS = 170;
+    private final VanillaPlusSuite plugin;
+    private final NamespacedKey identity;
+    private final NamespacedKey droppedAt;
+    private final File directory;
+    private final File deliveryFile;
+    private final Set<UUID> delivered = new HashSet<>();
+    private final Set<UUID> eligible = new HashSet<>();
+    private boolean scanned;
+    private YamlConfiguration configuration;
+    private ItemStack template;
+    private BukkitTask cleanupTask;
+    private WelcomeBookLight welcomeBookLight;
+    private BukkitTask refreshTask;
+    private int refreshGeneration;
+    private long refreshReplacements;
+
+    /** A dedicated menu holder prevents users dragging or stealing its preview book. */
+    private static final class BookMenuHolder implements InventoryHolder {
+        private Inventory inventory;
+        void attach(Inventory inventory) { this.inventory = inventory; }
+        @Override public Inventory getInventory() { return inventory; }
+    }
+
+    private void openBookMenu(Player player) {
+        if (!active()) {
+            PluginMessages.send(player, "Welcome Book is not ready.");
+            return;
+        }
+        BookMenuHolder holder = new BookMenuHolder();
+        Inventory menu = Bukkit.createInventory(holder, 9, Component.text("Welcome Book", NamedTextColor.DARK_PURPLE));
+        holder.attach(menu);
+        menu.setItem(4, template.clone());
+        player.openInventory(menu);
+        PluginMessages.send(player, "Click the Welcome Book to receive a copy.");
+    }
+
+    @EventHandler(ignoreCancelled = false)
+    public void bookMenuClick(InventoryClickEvent event) {
+        if (!(event.getView().getTopInventory().getHolder() instanceof BookMenuHolder)) return;
+        // Prevent shift-clicking items into the menu or taking the display item.
+        event.setCancelled(true);
+        if (event.getRawSlot() != 4 || event.getClickedInventory() != event.getView().getTopInventory()) return;
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        if (!player.hasPermission("vanillaplussuite.admin")) return;
+        if (!active()) { PluginMessages.send(player, "Welcome Book is not ready."); return; }
+        if (give(player)) PluginMessages.send(player, "A fresh Welcome Book has been added to your inventory.");
+        else PluginMessages.send(player, "Could not give book: inventory full and dropping disabled.");
+    }
+
+    @EventHandler(ignoreCancelled = false)
+    public void bookMenuDrag(InventoryDragEvent event) {
+        if (!(event.getView().getTopInventory().getHolder() instanceof BookMenuHolder)) return;
+        if (event.getRawSlots().stream().anyMatch(slot -> slot < event.getView().getTopInventory().getSize()))
+            event.setCancelled(true);
+    }
+
+    private void bookHelp(CommandSender sender) {
+        PluginMessages.send(sender, "Welcome Book commands:");
+        PluginMessages.send(sender, "/vps book help - Show this command list.");
+        if (sender instanceof Player && (sender.hasPermission("vanillaplussuite.admin")
+                || plugin.getConfig().getBoolean("welcome-book.commands.allow-players", true)))
+            PluginMessages.send(sender, "/vps book open - Read the current handbook.");
+        if (sender.hasPermission("vanillaplussuite.admin")) {
+            PluginMessages.send(sender, "/vps book menu - Open a menu to obtain a book.");
+            PluginMessages.send(sender, "/vps book give <player> - Give an online player a copy.");
+            PluginMessages.send(sender, "/vps book reload - Reload chapters and refresh issued copies.");
+            PluginMessages.send(sender, "/vps book status - Show delivery and eligibility counts.");
+            PluginMessages.send(sender, "/vps book backfill - Queue past players for delivery.");
+        }
+    }
+
+    private record Page(String chapter, int number, String title, String body, List<String> keywords) {}
+    private record Chapter(String id, String title, List<Page> pages, List<String> keywords) {}
+
+    WelcomeBook(VanillaPlusSuite plugin) {
+        this.plugin = plugin;
+        identity = new NamespacedKey(plugin, "welcome_book");
+        droppedAt = new NamespacedKey(plugin, "welcome_book_dropped_at");
+        directory = new File(plugin.getDataFolder(), "welcomebook");
+        deliveryFile = new File(directory, "deliveries.yml");
+    }
+
+    boolean active() { return plugin.getConfig().getBoolean("welcome-book.enabled", true) && template != null; }
+
+    void start() {
+        directory.mkdirs();
+        installExample(MAIN_FILE);
+        loadDeliveryState();
+        reload();
+        welcomeBookLight = new WelcomeBookLight(plugin, this);
+        welcomeBookLight.start();
+        if (!scanned && plugin.getConfig().getBoolean("welcome-book.existing-players.scan-on-first-startup", true)) {
+            backfill();
+            scanned = true;
+            persistDeliveryState();
+        }
+        if (cleanupTask == null) cleanupTask = Bukkit.getScheduler().runTaskTimer(plugin, this::cleanupDroppedBooks, 100L, 100L);
+        // Players already logged in when the plugin is enabled are eligible too.
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            for (Player player : Bukkit.getOnlinePlayers()) deliverIfDue(player);
+        }, 20L);
+    }
+
+    void stop() {
+        if (welcomeBookLight != null) welcomeBookLight.stop();
+        if (cleanupTask != null) cleanupTask.cancel();
+        if (refreshTask != null) refreshTask.cancel();
+        refreshTask = null;
+        cleanupTask = null;
+        persistDeliveryState();
+    }
+
+    boolean reload() {
+        if (!plugin.getConfig().getBoolean("welcome-book.enabled", true)) { template = null; if (welcomeBookLight != null) welcomeBookLight.reload(); return true; }
+        YamlConfiguration candidate = YamlConfiguration.loadConfiguration(new File(directory, MAIN_FILE));
+        YamlConfiguration previous = configuration;
+        try {
+            Set<String> activeChapterIds = validateChapterIds(candidate);
+            // Make all declared chapters available before compiling the new handbook.
+            // Never overwrite administrator-authored content or a backed-up chapter.
+            for (String id : activeChapterIds) ensureChapterFile(id);
+            configuration = candidate;
+            ItemStack compiled = compile();
+            // Retire only recognized, unlisted chapter files after a successful compile.
+            // No deleted chapter content is lost: the backup is a rename, not a rewrite.
+            archiveRemovedChapters(activeChapterIds);
+            template = compiled;
+            scheduleRefresh();
+            if (welcomeBookLight != null) welcomeBookLight.reload();
+            plugin.getLogger().info("Welcome Book compiled successfully (" + ((BookMeta) template.getItemMeta()).getPageCount() + " pages).");
+            return true;
+        } catch (IllegalArgumentException | IOException error) {
+            configuration = previous;
+            plugin.getLogger().warning("Welcome Book invalid: " + error.getMessage() + ". Keeping last working copy.");
+            return false;
+        }
+    }
+
+    private void installExample(String file) {
+        File dest = new File(directory, file);
+        if (!dest.exists()) plugin.saveResource(FOLDER + file, false);
+    }
+
+    /** The ordered main-file chapter list is authoritative. Reject invalid IDs before editing any files. */
+    private Set<String> validateChapterIds(YamlConfiguration main) {
+        if (!main.isList("chapters")) throw new IllegalArgumentException("Expected a chapters list in " + MAIN_FILE);
+        List<String> ids = main.getStringList("chapters");
+        if (ids.isEmpty() || ids.size() > 12) throw new IllegalArgumentException("Expected 1-12 chapters");
+        Set<String> unique = new LinkedHashSet<>();
+        for (String id : ids) {
+            if (!FILE_ID.matcher(id).matches() || !unique.add(id))
+                throw new IllegalArgumentException("Invalid or duplicate chapter ID: " + id + " (use lowercase a-z and 0-9)");
+        }
+        return unique;
+    }
+
+    private void ensureChapterFile(String id) throws IOException {
+        String filename = "config-welcomebook-" + id + ".yml";
+        File live = new File(directory, filename);
+        File backup = new File(directory, filename + "-BACKUP");
+        if (live.exists()) {
+            if (!live.isFile()) throw new IOException(filename + " exists but is not a file");
+            return;
+        }
+        if (backup.exists()) {
+            if (!backup.isFile()) throw new IOException(backup.getName() + " exists but is not a file");
+            Files.move(backup.toPath(), live.toPath());
+            plugin.getLogger().info("Restored Welcome Book chapter " + id + " from " + backup.getName());
+            return;
+        }
+        // Bundled starter chapters retain their examples. Newly added IDs get an editable stub.
+        if (plugin.getResource(FOLDER + filename) != null) {
+            plugin.saveResource(FOLDER + filename, false);
+        } else {
+            YamlConfiguration stub = new YamlConfiguration();
+            stub.set("chapter.title", id);
+            stub.set("chapter.index", List.of(id));
+            Map<String, Object> page = new LinkedHashMap<>();
+            page.put("title", "Introduction");
+            page.put("content", "# " + id + "\nReplace this placeholder with your chapter content.");
+            stub.set("chapter.pages", List.of(page));
+            stub.save(live);
+        }
+        plugin.getLogger().info("Created Welcome Book chapter " + id + " (" + filename + ")");
+    }
+
+    private void archiveRemovedChapters(Set<String> active) throws IOException {
+        File[] files = directory.listFiles();
+        if (files == null) throw new IOException("Cannot list Welcome Book directory");
+        // Preflight all collisions before renaming anything, preserving existing backups.
+        List<File> retired = new ArrayList<>();
+        for (File file : files) {
+            if (!file.isFile()) continue;
+            Matcher matcher = CHAPTER_FILE.matcher(file.getName());
+            if (!matcher.matches() || active.contains(matcher.group(1))) continue;
+            File backup = new File(directory, file.getName() + "-BACKUP");
+            if (backup.exists()) throw new IOException("Cannot archive " + file.getName()
+                    + ": " + backup.getName() + " already exists. Resolve the conflict manually; neither file was overwritten");
+            retired.add(file);
+        }
+        for (File file : retired) {
+            File backup = new File(directory, file.getName() + "-BACKUP");
+            Files.move(file.toPath(), backup.toPath());
+            plugin.getLogger().info("Archived removed Welcome Book chapter " + file.getName() + " as " + backup.getName());
+        }
+    }
+
+    private List<Chapter> loadChapters() {
+        List<Chapter> chapters = new ArrayList<>();
+        Set<String> unique = new HashSet<>();
+        for (String id : configuration.getStringList("chapters")) {
+            if (!FILE_ID.matcher(id).matches() || !unique.add(id)) throw new IllegalArgumentException("Invalid or duplicate chapter ID: " + id);
+            File f = new File(directory, "config-welcomebook-" + id + ".yml");
+            if (!f.isFile()) throw new IllegalArgumentException("Missing chapter file: " + f.getName());
+            YamlConfiguration yaml = YamlConfiguration.loadConfiguration(f);
+            String title = yaml.getString("chapter.title", id);
+            List<?> raw = yaml.getList("chapter.pages", List.of());
+            if (raw.isEmpty()) throw new IllegalArgumentException("Chapter " + id + " has no pages");
+            List<Page> pages = new ArrayList<>();
+            int page = 0;
+            for (Object item : raw) {
+                if (!(item instanceof Map<?, ?> data)) throw new IllegalArgumentException("Invalid page in " + id);
+                page++;
+                String pageTitle = String.valueOf(data.containsKey("title") ? data.get("title") : "Page " + page);
+                String body = String.valueOf(data.containsKey("content") ? data.get("content") : "");
+                List<String> keywords = stringList(data.get("index"));
+                // Chunk long paragraphs at spaces, preventing text overrun; explicit new pages retain titles.
+                List<String> chunks = splitContent(body, CHAPTER_BODY_CHARS);
+                for (int part = 0; part < chunks.size(); part++) {
+                    pages.add(new Page(id, pages.size() + 1, part == 0 ? pageTitle : pageTitle + " (cont.)", chunks.get(part), part == 0 ? keywords : List.of()));
+                }
+            }
+            chapters.add(new Chapter(id, title, pages, yaml.getStringList("chapter.index")));
+        }
+        if (chapters.isEmpty() || chapters.size() > 12) throw new IllegalArgumentException("Expected 1-12 chapters");
+        return chapters;
+    }
+
+    private static List<String> stringList(Object value) {
+        if (!(value instanceof List<?> list)) return List.of();
+        return list.stream().map(String::valueOf).toList();
+    }
+
+    private static List<String> splitContent(String text, int size) {
+        if (text.isBlank()) return List.of("");
+        List<String> out = new ArrayList<>();
+        String remaining = text.strip();
+        while (remaining.length() > size) {
+            int cut = remaining.lastIndexOf('\n', size);
+            if (cut < size / 2) cut = remaining.lastIndexOf(' ', size);
+            if (cut < size / 2) cut = size;
+            out.add(remaining.substring(0, cut).strip());
+            remaining = remaining.substring(cut).stripLeading();
+        }
+        out.add(remaining);
+        return out;
+    }
+
+    private record IndexEntry(String term, String chapter, int chapterPage) {}
+    private record IndexLine(String label, List<Integer> targets) {}
+
+    /** Keep each physical index line short enough for the narrow vanilla book page. */
+    private static List<IndexLine> indexLines(Map<String, SortedSet<Integer>> grouped) {
+        List<IndexLine> lines = new ArrayList<>();
+        for (Map.Entry<String, SortedSet<Integer>> entry : grouped.entrySet()) {
+            String label = entry.getKey();
+            List<Integer> segment = new ArrayList<>();
+            int width = label.length() + 3; // "Term [" and closing bracket
+            for (int target : entry.getValue()) {
+                String number = Integer.toString(target);
+                int addition = number.length() + (segment.isEmpty() ? 0 : 2);
+                if (!segment.isEmpty() && width + addition > 25) {
+                    lines.add(new IndexLine(label, List.copyOf(segment)));
+                    segment.clear();
+                    // Continuation lines display only page numbers, not the repeated term.
+                    label = "";
+                    width = 2;
+                    addition = number.length();
+                }
+                segment.add(target);
+                width += addition;
+            }
+            if (!segment.isEmpty()) lines.add(new IndexLine(label, List.copyOf(segment)));
+        }
+        return lines;
+    }
+
+    private ItemStack compile() {
+        List<Chapter> chapters = loadChapters();
+        List<IndexEntry> entries = new ArrayList<>();
+        for (Chapter chapter : chapters) {
+            entries.add(new IndexEntry(chapter.title(), chapter.id(), 1));
+            for (String keyword : chapter.keywords()) entries.add(new IndexEntry(keyword, chapter.id(), 1));
+            for (Page page : chapter.pages()) for (String keyword : page.keywords())
+                entries.add(new IndexEntry(keyword, chapter.id(), page.number()));
+        }
+        // Physical chapter page numbers do not depend on the number of index pages.
+        int tocCount = Math.max(1, (chapters.size() + 5) / 6);
+        Map<String, Integer> first = new LinkedHashMap<>();
+        Map<String, List<Integer>> chapterPages = new HashMap<>();
+        int absolute = 2 + tocCount;
+        for (Chapter chapter : chapters) {
+            first.put(chapter.id(), absolute);
+            List<Integer> physical = new ArrayList<>();
+            for (Page ignored : chapter.pages()) physical.add(absolute++);
+            chapterPages.put(chapter.id(), physical);
+        }
+        int indexStart = absolute;
+
+        // Case-insensitive grouping, unique destinations, and ascending page numbers.
+        Map<String, SortedSet<Integer>> grouped = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (IndexEntry entry : entries) {
+            String term = entry.term().trim();
+            if (term.isEmpty()) continue;
+            List<Integer> targets = chapterPages.get(entry.chapter());
+            if (targets == null || targets.isEmpty()) continue;
+            int pageIndex = Math.min(Math.max(entry.chapterPage() - 1, 0), targets.size() - 1);
+            grouped.computeIfAbsent(term, ignored -> new TreeSet<>()).add(targets.get(pageIndex));
+        }
+        List<IndexLine> lines = indexLines(grouped);
+        int indexCount = Math.max(1, (lines.size() + 5) / 6);
+        if (indexStart + indexCount - 1 > MAX_BOOK_PAGES)
+            throw new IllegalArgumentException("Book exceeds " + MAX_BOOK_PAGES + " pages");
+        List<Component> pages = new ArrayList<>();
+        pages.add(Component.text(configuration.getString("cover.heading", "Welcome!"), NamedTextColor.DARK_PURPLE, TextDecoration.BOLD)
+                .append(Component.text("\n\n" + configuration.getString("cover.message", "Welcome to our server!"), NamedTextColor.BLACK))
+                .append(Component.text("\n\n"))
+                .append(link("Table of Contents", 2))
+                .append(Component.text("\n"))
+                .append(link("Index", indexStart)));
+        for (int t = 0; t < tocCount; t++) {
+            Component toc = Component.text("Contents", NamedTextColor.DARK_BLUE, TextDecoration.BOLD).append(Component.newline());
+            for (int i = t * 6; i < Math.min((t + 1) * 6, chapters.size()); i++) {
+                Chapter chapter = chapters.get(i);
+                toc = toc.append(Component.newline()).append(link((i + 1) + ". " + chapter.title(), first.get(chapter.id())));
+            }
+            toc = toc.append(Component.text("\n\n")).append(link("Index", indexStart));
+            pages.add(toc);
+        }
+        for (int ci = 0; ci < chapters.size(); ci++) {
+            Chapter chapter = chapters.get(ci);
+            for (int pi = 0; pi < chapter.pages().size(); pi++) {
+                Page page = chapter.pages().get(pi);
+                Component content = Component.text(page.title(), NamedTextColor.DARK_BLUE, TextDecoration.BOLD)
+                        .append(Component.text("\n"))
+                        .append(markdown(page.body(), first, chapterPages));
+                content = content.append(Component.text("\n\n"));
+                content = content.append(link("Contents", 2));
+                content = content.append(Component.text("\n"));
+                if (ci > 0) content = content.append(link("< Ch", first.get(chapters.get(ci - 1).id()))).append(Component.text(" "));
+                if (ci < chapters.size() - 1) content = content.append(link("Ch >", first.get(chapters.get(ci + 1).id())));
+                pages.add(content);
+            }
+        }
+        for (int i = 0; i < indexCount; i++) {
+            Component index = Component.text("Index", NamedTextColor.DARK_BLUE, TextDecoration.BOLD).append(Component.newline());
+            for (int j = i * 6; j < Math.min((i + 1) * 6, lines.size()); j++) {
+                IndexLine line = lines.get(j);
+                index = index.append(Component.newline());
+                if (!line.label().isEmpty()) index = index.append(Component.text(line.label() + " ", NamedTextColor.BLACK));
+                index = index.append(Component.text("[", NamedTextColor.BLACK));
+                for (int k = 0; k < line.targets().size(); k++) {
+                    if (k > 0) index = index.append(Component.text(", ", NamedTextColor.BLACK));
+                    int target = line.targets().get(k);
+                    index = index.append(link(Integer.toString(target), target));
+                }
+                index = index.append(Component.text("]", NamedTextColor.BLACK));
+            }
+            index = index.append(Component.text("\n\n")).append(link("Contents", 2));
+            pages.add(index);
+        }
+        ItemStack item = new ItemStack(Material.WRITTEN_BOOK);
+        BookMeta meta = (BookMeta) item.getItemMeta();
+        meta.title(Component.text(configuration.getString("title", "The Server Handbook")));
+        meta.author(Component.text(configuration.getString("author", "iruixos")));
+        meta.pages(pages);
+        meta.setRarity(ItemRarity.EPIC);
+        meta.lore(configuration.getStringList("lore").stream().map(s -> Component.text(s, NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false)).toList());
+        meta.getPersistentDataContainer().set(identity, PersistentDataType.BYTE, (byte) 1);
+        item.setItemMeta(meta);
+        return item;
+    }
+
+    private static Component link(String caption, int page) {
+        return Component.text(caption, NamedTextColor.DARK_BLUE, TextDecoration.UNDERLINED)
+                .clickEvent(ClickEvent.changePage(page));
+    }
+
+    private Component markdown(String input, Map<String, Integer> chapters, Map<String, List<Integer>> pageMap) {
+        Component rendered = Component.empty();
+        for (String line : input.split("\\n", -1)) {
+            String content = line;
+            if (content.startsWith("# ")) content = content.substring(2);
+            else if (content.startsWith("## ")) content = content.substring(3);
+            else if (content.startsWith("- ")) content = "• " + content.substring(2);
+            Matcher match = INLINE.matcher(content);
+            int last = 0;
+            Component lineComponent = Component.empty();
+            while (match.find()) {
+                lineComponent = lineComponent.append(Component.text(content.substring(last, match.start()), NamedTextColor.BLACK));
+                if (match.group(1) != null) {
+                    String url = match.group(2);
+                    Integer target = null;
+                    if (url.startsWith("chapter:")) target = chapters.get(url.substring(8));
+                    else if (url.startsWith("page:")) {
+                        String[] parts = url.substring(5).split("/");
+                        if (parts.length == 2 && pageMap.containsKey(parts[0])) {
+                            try { target = pageMap.get(parts[0]).get(Integer.parseInt(parts[1]) - 1); }
+                            catch (IndexOutOfBoundsException | NumberFormatException ignored) { }
+                        }
+                    }
+                    if (target != null) lineComponent = lineComponent.append(link(match.group(1), target));
+                    else if (url.startsWith("https://")) lineComponent = lineComponent.append(Component.text(match.group(1), NamedTextColor.DARK_BLUE, TextDecoration.UNDERLINED).clickEvent(ClickEvent.openUrl(url)));
+                    else lineComponent = lineComponent.append(Component.text(match.group(1), NamedTextColor.BLACK));
+                } else if (match.group(3) != null) lineComponent = lineComponent.append(Component.text(match.group(3), NamedTextColor.BLACK, TextDecoration.BOLD));
+                else if (match.group(4) != null) lineComponent = lineComponent.append(Component.text(match.group(4), NamedTextColor.BLACK, TextDecoration.STRIKETHROUGH));
+                else if (match.group(5) != null) lineComponent = lineComponent.append(Component.text(match.group(5), NamedTextColor.BLACK, TextDecoration.ITALIC));
+                else if (match.group(6) != null) lineComponent = lineComponent.append(Component.text(match.group(6), NamedTextColor.DARK_GRAY));
+                last = match.end();
+            }
+            lineComponent = lineComponent.append(Component.text(content.substring(last), NamedTextColor.BLACK));
+            rendered = rendered.append(lineComponent).append(Component.newline());
+        }
+        return rendered;
+    }
+
+    /** Updates only PDC-identified official books; foreign/custom books remain untouched. */
+    private ItemStack refreshed(ItemStack original) {
+        if (!isOfficial(original) || template == null) return original;
+        ItemStack replacement = template.clone();
+        replacement.setAmount(original.getAmount());
+        return replacement;
+    }
+
+    private int refreshInventory(Inventory inventory) {
+        if (inventory == null || template == null) return 0;
+        int changed = 0;
+        for (int slot = 0; slot < inventory.getSize(); slot++) {
+            ItemStack old = inventory.getItem(slot);
+            if (old == null) continue;
+            if (isOfficial(old)) {
+                inventory.setItem(slot, refreshed(old));
+                changed++;
+            } else if (old.hasItemMeta() && old.getItemMeta() instanceof BlockStateMeta blockMeta
+                    && blockMeta.getBlockState() instanceof org.bukkit.block.ShulkerBox shulker) {
+                // Nested shulker content is restored to the inventory item without changing its outer metadata.
+                if (refreshInventory(shulker.getInventory()) > 0) {
+                    blockMeta.setBlockState(shulker);
+                    old.setItemMeta(blockMeta);
+                    inventory.setItem(slot, old);
+                    changed++;
+                }
+            }
+        }
+        return changed;
+    }
+
+    private int refreshPlayer(Player player) {
+        int changed = refreshInventory(player.getInventory());
+        changed += refreshInventory(player.getEnderChest());
+        Inventory top = player.getOpenInventory().getTopInventory();
+        // A player's own inventory is already covered above; top may refer to external storage.
+        if (top != null && top.getType() != org.bukkit.event.inventory.InventoryType.CRAFTING)
+            changed += refreshInventory(top);
+        if (changed > 0) player.updateInventory();
+        return changed;
+    }
+
+    private int refreshChunk(Chunk chunk) {
+        if (template == null || !chunk.isLoaded()) return 0;
+        int changed = 0;
+        for (BlockState state : chunk.getTileEntities()) {
+            // Placed container inventories, including shulker boxes and double chests.
+            if (state instanceof Container container) changed += refreshInventory(container.getInventory());
+        }
+        for (org.bukkit.entity.Entity entity : chunk.getEntities()) {
+            if (entity instanceof Item drop && isOfficial(drop)) {
+                drop.setItemStack(refreshed(drop.getItemStack()));
+                changed++;
+            } else if (entity instanceof ItemFrame frame && isOfficial(frame.getItem())) {
+                frame.setItem(refreshed(frame.getItem()), false);
+                changed++;
+            }
+        }
+        return changed;
+    }
+
+    /** Snapshot loaded chunks, processing a bounded number each tick without loading unloaded chunks. */
+    private void scheduleRefresh() {
+        if (refreshTask != null) refreshTask.cancel();
+        refreshTask = null;
+        final int generation = ++refreshGeneration;
+        refreshReplacements = 0;
+        for (Player player : Bukkit.getOnlinePlayers()) refreshReplacements += refreshPlayer(player);
+        List<Chunk> chunks = new ArrayList<>();
+        for (org.bukkit.World world : Bukkit.getWorlds()) chunks.addAll(Arrays.asList(world.getLoadedChunks()));
+        Iterator<Chunk> iterator = chunks.iterator();
+        refreshTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (generation != refreshGeneration || template == null) {
+                if (refreshTask != null) refreshTask.cancel();
+                refreshTask = null;
+                return;
+            }
+            int budget = 6;
+            while (budget-- > 0 && iterator.hasNext()) {
+                Chunk chunk = iterator.next();
+                if (chunk.isLoaded()) refreshReplacements += refreshChunk(chunk);
+            }
+            if (!iterator.hasNext()) {
+                if (refreshTask != null) refreshTask.cancel();
+                refreshTask = null;
+                plugin.getLogger().info("Welcome Book refresh completed: " + refreshReplacements
+                        + " official book locations updated in online inventories and loaded chunks."
+                        + " Offline players and unloaded chunks refresh when accessed.");
+            }
+        }, 1L, 1L);
+    }
+
+    @EventHandler public void chunkLoaded(ChunkLoadEvent event) {
+        if (!active()) return;
+        Chunk chunk = event.getChunk();
+        Bukkit.getScheduler().runTask(plugin, () -> { if (chunk.isLoaded() && active()) refreshChunk(chunk); });
+    }
+
+    @EventHandler(ignoreCancelled = true) public void inventoryOpened(InventoryOpenEvent event) {
+        if (!active()) return;
+        // Refresh storage lazily when opened, including inventories in chunks that were unloaded on reload.
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (!active()) return;
+            int changed = refreshInventory(event.getInventory());
+            if (event.getPlayer() instanceof Player player) {
+                changed += refreshPlayer(player);
+                if (changed > 0) player.updateInventory();
+            }
+        });
+    }
+
+    private void loadDeliveryState() {
+        YamlConfiguration yaml = YamlConfiguration.loadConfiguration(deliveryFile);
+        scanned = yaml.getBoolean("initial-scan-complete", false);
+        delivered.clear(); eligible.clear();
+        for (String id : yaml.getStringList("delivered")) try { delivered.add(UUID.fromString(id)); } catch (IllegalArgumentException ignored) { }
+        for (String id : yaml.getStringList("eligible")) try { eligible.add(UUID.fromString(id)); } catch (IllegalArgumentException ignored) { }
+    }
+
+    private void persistDeliveryState() {
+        directory.mkdirs();
+        YamlConfiguration yaml = new YamlConfiguration();
+        yaml.set("initial-scan-complete", scanned);
+        yaml.set("delivered", delivered.stream().map(UUID::toString).sorted().toList());
+        yaml.set("eligible", eligible.stream().map(UUID::toString).sorted().toList());
+        try { yaml.save(deliveryFile); }
+        catch (IOException error) { plugin.getLogger().severe("Unable to save Welcome Book delivery history: " + error.getMessage()); }
+    }
+
+    int backfill() {
+        int total = 0;
+        for (OfflinePlayer player : Bukkit.getOfflinePlayers()) {
+            if (!player.hasPlayedBefore()) continue;
+            if (eligible.add(player.getUniqueId())) total++;
+        }
+        persistDeliveryState();
+        return total;
+    }
+
+    @EventHandler public void join(PlayerJoinEvent event) {
+        if (!active()) return;
+        UUID id = event.getPlayer().getUniqueId();
+        if (plugin.getConfig().getBoolean("welcome-book.first-join.give-book", true)) eligible.add(id);
+        persistDeliveryState();
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (!event.getPlayer().isOnline()) return;
+            if (active()) refreshPlayer(event.getPlayer());
+            deliverIfDue(event.getPlayer());
+        }, 20L);
+    }
+
+    private void deliverIfDue(Player player) {
+        if (!active() || !player.isOnline() || !eligible.contains(player.getUniqueId()) || delivered.contains(player.getUniqueId())) return;
+        if (!plugin.getConfig().getBoolean("welcome-book.first-join.give-book", true)) return;
+        if (give(player)) {
+            delivered.add(player.getUniqueId());
+            persistDeliveryState();
+            if (plugin.getConfig().getBoolean("welcome-book.first-join.open-automatically", false))
+                Bukkit.getScheduler().runTaskLater(plugin, () -> { if (player.isOnline() && active()) player.openBook(template.clone()); }, 5L);
+        }
+    }
+
+    private boolean give(Player player) {
+        if (template == null) return false;
+        ItemStack copy = template.clone();
+        Map<Integer, ItemStack> leftovers = player.getInventory().addItem(copy);
+        if (!leftovers.isEmpty()) {
+            if (!plugin.getConfig().getBoolean("welcome-book.first-join.drop-if-inventory-full", true)) return false;
+            for (ItemStack remainder : leftovers.values()) player.getWorld().dropItemNaturally(player.getLocation(), remainder);
+        }
+        return true;
+    }
+
+    boolean isOfficial(ItemStack stack) {
+        return stack != null && stack.getType() == Material.WRITTEN_BOOK
+                && stack.hasItemMeta() && stack.getItemMeta().getPersistentDataContainer().has(identity, PersistentDataType.BYTE);
+    }
+
+    private boolean isOfficial(Item item) { return isOfficial(item.getItemStack()); }
+
+    @EventHandler(ignoreCancelled = true) public void spawn(ItemSpawnEvent event) {
+        Item item = event.getEntity();
+        if (!isOfficial(item)) return;
+        if (template != null) item.setItemStack(refreshed(item.getItemStack()));
+        item.getPersistentDataContainer().set(droppedAt, PersistentDataType.LONG, System.currentTimeMillis());
+        item.setGlowing(plugin.getConfig().getBoolean("welcome-book.dropped-book.glowing-outline", true));
+        // Damage is handled by EntityDamageEvent so VOID remains destructive.
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void damage(EntityDamageEvent event) {
+        if (!(event.getEntity() instanceof Item item) || !isOfficial(item)) return;
+        if (!plugin.getConfig().getBoolean("welcome-book.dropped-book.damage-protection.enabled", true)) return;
+        if (event.getCause() == EntityDamageEvent.DamageCause.VOID) return;
+        event.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true) public void despawn(ItemDespawnEvent event) {
+        if (!isOfficial(event.getEntity())) return;
+        long lifetime = lifetimeMillis();
+        if (lifetime == 0L || System.currentTimeMillis() - dropTime(event.getEntity()) < lifetime) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true) public void merge(ItemMergeEvent event) {
+        if (isOfficial(event.getEntity()) || isOfficial(event.getTarget())) event.setCancelled(true);
+    }
+
+    private long dropTime(Item item) {
+        Long value = item.getPersistentDataContainer().get(droppedAt, PersistentDataType.LONG);
+        return value != null ? value : System.currentTimeMillis();
+    }
+
+    private long lifetimeMillis() {
+        // Zero means indefinite persistence; a positive value is a real-time limit in seconds.
+        // Negative values are treated as zero to avoid accidentally expiring books.
+        long seconds = Math.max(0L, plugin.getConfig().getLong(
+                "welcome-book.dropped-book.extended-despawn.lifetime-seconds", 0L));
+        return seconds * 1000L;
+    }
+
+    private void cleanupDroppedBooks() {
+        long lifetime = lifetimeMillis();
+        if (lifetime == 0L) return; // Never remove an official book by age.
+        long now = System.currentTimeMillis();
+        for (org.bukkit.World world : Bukkit.getWorlds()) {
+            for (Item item : world.getEntitiesByClass(Item.class)) {
+                if (!isOfficial(item)) continue;
+                if (now - dropTime(item) >= lifetime) item.remove();
+            }
+        }
+    }
+
+    void command(CommandSender sender, String[] args) {
+        boolean admin = sender.hasPermission("vanillaplussuite.admin");
+        String action = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "help";
+        if (action.equals("help")) {
+            bookHelp(sender);
+            return;
+        }
+        if (action.equals("open")) {
+            if (args.length != 2) { PluginMessages.send(sender, "Usage: /vps book open"); return; }
+            if (!(sender instanceof Player p)) { PluginMessages.send(sender, "Only players can open the handbook."); return; }
+            if (!admin && !plugin.getConfig().getBoolean("welcome-book.commands.allow-players", true)) {
+                PluginMessages.send(sender, "No permission to open the handbook."); return;
+            }
+            if (!active()) { PluginMessages.send(sender, "Welcome Book is disabled or invalid."); return; }
+            p.openBook(template.clone());
+            return;
+        }
+        if (!admin) { PluginMessages.send(sender, "Only admins can use book management commands. Use /vps book help."); return; }
+        switch (action) {
+            case "menu" -> {
+                if (args.length != 2) { PluginMessages.send(sender, "Usage: /vps book menu"); return; }
+                if (!(sender instanceof Player player)) { PluginMessages.send(sender, "Only players can open the book menu."); return; }
+                openBookMenu(player);
+            }
+            case "reload" -> {
+                if (args.length != 2) { PluginMessages.send(sender, "Usage: /vps book reload"); return; }
+                plugin.reloadConfig();
+                PluginMessages.send(sender, reload() ? "Welcome Book configuration reloaded; issued copies are being refreshed." : "Book configuration invalid; check console. Existing book kept.");
+            }
+            case "status" -> {
+                if (args.length != 2) { PluginMessages.send(sender, "Usage: /vps book status"); return; }
+                PluginMessages.send(sender, "Welcome Book: " + (active() ? "ready" : "disabled") + "; recorded deliveries: " + delivered.size() + "; pending players: " + eligible.stream().filter(id -> !delivered.contains(id)).count() + ".");
+            }
+            case "backfill" -> {
+                if (args.length != 2) { PluginMessages.send(sender, "Usage: /vps book backfill"); return; }
+                PluginMessages.send(sender, "Added " + backfill() + " eligible player records. Books delivered on next join.");
+            }
+            case "give" -> {
+                if (args.length != 3) { PluginMessages.send(sender, "Usage: /vps book give <online-player>"); return; }
+                Player target = Bukkit.getPlayerExact(args[2]);
+                if (target == null) { PluginMessages.send(sender, "Player must be online."); return; }
+                if (!active()) { PluginMessages.send(sender, "Welcome Book is not ready."); return; }
+                if (give(target)) PluginMessages.send(sender, "Gave a Welcome Book to " + target.getName() + ".");
+                else PluginMessages.send(sender, "Inventory full; configure drop-if-inventory-full or free space.");
+            }
+            default -> bookHelp(sender);
+        }
+    }
+
+    List<String> tab(CommandSender sender, String[] args) {
+        boolean admin = sender.hasPermission("vanillaplussuite.admin");
+        if (args.length == 2) {
+            List<String> options = new ArrayList<>();
+            options.add("help");
+            if (sender instanceof Player && (admin || plugin.getConfig().getBoolean("welcome-book.commands.allow-players", true))) options.add("open");
+            if (admin) {
+                options.addAll(List.of("give", "reload", "status", "backfill"));
+                if (sender instanceof Player) options.add("menu");
+            }
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            return options.stream().filter(option -> option.startsWith(prefix)).sorted().toList();
+        }
+        if (args.length == 3 && args[1].equalsIgnoreCase("give") && admin)
+            return Bukkit.getOnlinePlayers().stream().map(Player::getName)
+                    .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(args[2].toLowerCase(Locale.ROOT)))
+                    .sorted(String.CASE_INSENSITIVE_ORDER).toList();
+        return List.of();
+    }
+}

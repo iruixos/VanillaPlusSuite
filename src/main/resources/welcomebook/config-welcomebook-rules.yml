@@ -1,0 +1,18 @@
+chapter:
+  title: "Server Rules"
+  index: ["Rules", "Conduct"]
+  pages:
+    - title: "Getting Along"
+      index: ["Player Conduct"]
+      content: |
+        # Server Rules
+        **Example rules only.**
+        Replace these with your server's actual rules before public use.
+        - Respect other players.
+        - No griefing or stealing.
+    - title: "Building"
+      index: ["Building", "Griefing"]
+      content: |
+        # Building
+        Respect existing structures and claims.
+        See [Notes](chapter:notes) for more information.

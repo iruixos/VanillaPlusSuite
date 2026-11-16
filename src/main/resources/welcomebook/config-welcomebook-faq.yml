@@ -1,0 +1,9 @@
+chapter:
+  title: "FAQ"
+  index: ["Frequently Asked Questions", "Help"]
+  pages:
+    - title: "Questions"
+      content: |
+        # FAQ
+        Add your most commonly asked questions and answers here.
+        Return to [Rules](chapter:rules) when needed.

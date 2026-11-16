@@ -29,7 +29,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.scheduler.BukkitTask;
 
 /**
- * Applies per-item max_stack_size metadata to selected foods, cake, and filled buckets.
+ * Applies per-item max_stack_size metadata to selected foods, cake, filled buckets, boats, and minecarts.
  *
  * Normal consumables and fluid buckets retain vanilla remainder handling.
  * Powder snow buckets need a narrowly scoped workaround for Minecraft's
@@ -69,6 +69,13 @@ final class StackableConsumables implements Listener {
     private int stackSize(Material type) {
         if (!enabled()) return 0;
         String base = "stackable-consumables.";
+        // Check all vanilla boat/raft wood variants (including chest versions),
+        // and all vanilla minecart variants without hardcoding future species.
+        String name = type.name();
+        if (name.endsWith("_BOAT") || name.endsWith("_RAFT"))
+            return plugin.getConfig().getBoolean(base + "boats", true) ? boatSize() : 0;
+        if (type == Material.MINECART || name.endsWith("_MINECART"))
+            return plugin.getConfig().getBoolean(base + "minecarts", true) ? minecartSize() : 0;
         switch (type) {
             case MUSHROOM_STEW:
                 return plugin.getConfig().getBoolean(base + "mushroom-stew", true) ? foodSize() : 0;
@@ -103,6 +110,14 @@ final class StackableConsumables implements Listener {
 
     private int bucketSize() {
         return Math.max(1, Math.min(99, plugin.getConfig().getInt("stackable-consumables.bucket-stack-size", 16)));
+    }
+
+    private int boatSize() {
+        return Math.max(1, Math.min(99, plugin.getConfig().getInt("stackable-consumables.boat-stack-size", 16)));
+    }
+
+    private int minecartSize() {
+        return Math.max(1, Math.min(99, plugin.getConfig().getInt("stackable-consumables.minecart-stack-size", 16)));
     }
 
     private boolean soup(Material type) {

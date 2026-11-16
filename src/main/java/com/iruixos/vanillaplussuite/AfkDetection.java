@@ -193,7 +193,7 @@ final class AfkDetection implements Listener {
             announce(player, "broadcast-on-return", "return", "&7[Vanilla+] &e{player} &7is no longer AFK.");
             if (plugin.getConfig().getBoolean("afk-detection.messages.notify-on-return", true)) {
                 String format = plugin.getConfig().getString("afk-detection.messages.private-return", "&7[Vanilla+] &eYour AFK status has been cleared.");
-                player.sendMessage(formatMessage(format, player));
+                PluginMessages.send(player, formatMessage(format, player));
             }
         }
     }
@@ -205,7 +205,7 @@ final class AfkDetection implements Listener {
     private void announce(Player player, String toggle, String path, String fallback) {
         if (!plugin.getConfig().getBoolean("afk-detection.messages." + toggle, true)) return;
         String format = plugin.getConfig().getString("afk-detection.messages." + path, fallback);
-        Bukkit.broadcastMessage(formatMessage(format, player));
+        Bukkit.broadcastMessage(PluginMessages.format(formatMessage(format, player)));
     }
 
     @EventHandler public void onJoin(PlayerJoinEvent event) { lastActivity.put(event.getPlayer().getUniqueId(), System.currentTimeMillis()); }

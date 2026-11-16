@@ -21,8 +21,7 @@ import java.util.Random;
 final class DeathMessages {
     private DeathMessages() {}
 
-    static void broadcast(JavaPlugin plugin, PlayerDeathEvent event, Random random) {
-        FileConfiguration config = plugin.getConfig();
+    static void broadcast(FileConfiguration config, PlayerDeathEvent event, Random random) {
         if (!config.getBoolean("death-messages.enabled", true)) return;
         Player player = event.getEntity();
         EntityDamageEvent last = player.getLastDamageCause();

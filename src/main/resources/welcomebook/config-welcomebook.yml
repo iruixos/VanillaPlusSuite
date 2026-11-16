@@ -1,0 +1,15 @@
+# This file controls chapter ordering, cover text and item metadata.
+# File IDs must contain only lowercase letters and digits.
+title: "The Server Handbook"
+author: "iruixos"
+lore:
+  - "A guide to our survival world."
+  - "Rules, features, tips, and more."
+cover:
+  heading: "Welcome!"
+  message: "Welcome to our survival world. Select a chapter to explore the rules, notes and features."
+chapters:
+  - rules
+  - notes
+  - plugins
+  - faq

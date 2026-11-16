@@ -177,8 +177,7 @@ public final class BeeColonyCooperation implements Listener {
         Block block = event.getClickedBlock();
         if (block == null || !(block.getState() instanceof Beehive hive)) return;
         int honey = block.getBlockData() instanceof org.bukkit.block.data.type.Beehive data ? data.getHoneyLevel() : 0;
-        event.getPlayer().sendMessage(ChatColor.GRAY + "[Vanilla+] " + ChatColor.GOLD
-                + "Hive: " + hive.getEntityCount() + "/" + hive.getMaxEntities()
+        PluginMessages.send(event.getPlayer(), "Hive: " + hive.getEntityCount() + "/" + hive.getMaxEntities()
                 + " bees inside | Honey: " + honey + "/5");
         event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
     }

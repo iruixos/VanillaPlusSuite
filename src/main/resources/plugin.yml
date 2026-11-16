@@ -1,9 +1,10 @@
 name: VanillaPlusSuite
-version: '1.4.7'
+version: 1.5.1
 main: com.iruixos.vanillaplussuite.VanillaPlusSuite
 api-version: '26.3'
 softdepend: [WayBridge]
 author: iruixos
+website: https://help.iruixos.com
 description: Modular Vanilla+ quality-of-life suite.
 commands:
   afk:
@@ -15,8 +16,7 @@ commands:
     usage: /sign help
   vps:
     description: VanillaPlusSuite administration
-    usage: /vps reload
-    permission: vanillaplussuite.admin
+    usage: /vps reload | /vps book help
 permissions:
   vanillaplussuite.afk:
     default: true

@@ -4,7 +4,7 @@
 
 **Small quality-of-life improvements. Familiar vanilla survival.**
 
-VanillaPlusSuite is a modular quality-of-life plugin for **Paper Minecraft servers**, developed by **iruixos**. It adds practical conveniences and optional safeguards while keeping survival gameplay recognizable: no free items, teleport-to-grave commands, automatic repairs, or artificially generated honey. The current documentation covers **v1.4.7** (including the corrected powder snow bucket placement behaviour).
+VanillaPlusSuite is a modular quality-of-life plugin for **Paper Minecraft servers**, developed by **iruixos**. It adds practical conveniences and optional safeguards while keeping survival gameplay recognizable: no free items, teleport-to-grave commands, automatic repairs, or artificially generated honey. This documentation covers **VanillaPlusSuite 1.5.1**.
 
 ## Features
 
@@ -25,7 +25,8 @@ VanillaPlusSuite is a modular quality-of-life plugin for **Paper Minecraft serve
 | **Persistent Passive Animal Drops** | Extend the ground lifetime of naturally produced eggs, armadillo scutes, tamed-cat morning gifts, and panda slimeballs, with an optional indefinite setting. |
 | **Unusual Block Breakage** | Recover budding amethyst in Survival using a Silk Touch pickaxe. |
 | **Mob Silencing** | Silence or unsilence mobs using specially named Name Tags, with a floating `[SILENCED]` indicator that preserves their real nametags. |
-| **Stackable Consumables** | Stack stews and soups, water, lava, milk and powder snow buckets, and cake; defaults to 16 per stack, with correct container returns. |
+| **Stackable Consumables** | Stack stews and soups, water, lava, milk and powder snow buckets, cake, boats and minecarts; default 16-item stacks, with appropriate bowl and bucket returns. |
+| **Welcome Book** | Gives new and existing players a customizable written handbook with clickable navigation, administrator replacements, and protected dropped copies. |
 
 ### Sign editing and WayBridge compatibility
 
@@ -97,7 +98,7 @@ A configurable floating `[SILENCED]` text indicator follows silenced mobs with *
 
 ### Stackable Consumables
 
-The following items can stack to **16 by default**, with separate configurable maximums for stews and soups, filled buckets, and cake:
+The following items can stack to **16 by default**, with separate configurable maximums for stews and soups, filled buckets, cake, boats, and minecarts:
 
 | Item | Default maximum | Container returned after use |
 | --- | ---: | --- |
@@ -110,12 +111,28 @@ The following items can stack to **16 by default**, with separate configurable m
 | Milk Bucket | 16 | Empty Iron Bucket when drunk |
 | Powder Snow Bucket | 16 | Empty Iron Bucket when placed |
 | Cake | 16 | None; one cake is placed as a block |
+| All vanilla Boats and Rafts (including chest variants) | 16 | None; one vehicle is placed |
+| Minecarts (regular and specialized variants) | 16 | None; one minecart is placed |
 
 Each item type can be enabled or disabled separately. Suspicious Stews with different effects remain distinct because their item metadata differs. The plugin applies Paper's per-item stack limit; when a stew or soup is consumed, one wooden bowl should return to the inventory, or drop on the ground if no space is available. The equivalent rule applies to empty iron buckets after using filled buckets.
 
-**Powder snow bucket placement (v1.4.7):** Minecraft can replace an entire stack of powder snow buckets with an empty bucket when placing a block. VanillaPlusSuite captures the filled stack before the interaction and, after successful placement, restores the unused powder snow buckets and accounts for the returned empty bucket. For example, placing powder snow from a stack of five should leave **four filled powder snow buckets and one empty iron bucket**, alongside the placed block. This specific case was confirmed in-game after the fix, which is included in the final v1.4.7 release.
+**Powder snow bucket placement:** Minecraft can replace an entire stack of powder snow buckets with an empty bucket when placing a block. VanillaPlusSuite captures the filled stack before the interaction and, after successful placement, restores the unused powder snow buckets and accounts for the returned empty bucket. For example, placing powder snow from a stack of five should leave **four filled powder snow buckets and one empty iron bucket**, alongside the placed block. This specific case was confirmed in-game after the fix, which is retained in this release.
 
 Cake remains a normal placeable cake block, eaten one slice at a time after placement. **Inventory-full cases, cauldron interactions, hopper/container automation, and lava buckets used as furnace fuel** merit additional testing. Existing items may need to be processed by the plugin before their new stack limits appear.
+
+### Stackable boats and minecarts
+
+All vanilla **boats, rafts and chest-equipped variants**, plus **regular and specialized minecarts** (chest, hopper, TNT, etc.), can stack up to **16** by default. The two categories have independent limits (`boat-stack-size` and `minecart-stack-size`) and enable switches (`boats` and `minecarts`). Placing one vehicle should remove only one from its stack; vehicle placement, breaking and storage retain vanilla rules. Test stacked placements and breaking before production deployment.
+
+### Welcome Book
+
+The Welcome Book is a customizable Epic written handbook with a clickable table of contents, chapter links, and an alphabetical index with clickable page numbers. With the bundled defaults, the plugin gives each player one copy and queues existing players for delivery when they next join. Administrators can issue replacements with `/vps book give <online-player>`.
+
+Edit the title, cover, and ordered chapter list in `plugins/VanillaPlusSuite/welcomebook/config-welcomebook.yml`. Edit the chapter text in `config-welcomebook-<id>.yml` in the same folder. Chapter IDs use lowercase letters and digits. The bundled examples cover rules, notes, plugins, and frequently asked questions. The editor supports basic Markdown, links to other chapters or pages, and HTTPS links. Reload handbook content with `/vps book reload`. Issued copies refresh in supported loaded inventories and displays, and copies in offline inventories refresh when players return.
+
+Dropped official books have damage protection except in the void. To set an age limit, set `welcome-book.dropped-book.extended-despawn.lifetime-seconds` to a positive number. The default of `0` keeps dropped copies from despawning due to age.
+
+Experimental lighting is enabled in the bundled configuration. It uses temporary native `LIGHT` blocks and records them in `welcomebook/dynamic-light-recovery.yml` for cleanup after a restart or chunk load. Set `welcome-book.dropped-book.dynamic-light.enabled` to `false` to disable it. Check region protection and recovery on a staging world before using it in production.
 
 ## Requirements
 
@@ -130,16 +147,23 @@ Folia compatibility is **not** claimed.
 
 1. Download a compatible release JAR, or build from source with `mvn clean package`.
 2. Place the JAR in `plugins/` on your Paper server.
-3. Restart to generate `plugins/VanillaPlusSuite/config.yml`.
-4. Configure modules to your liking. `/vps reload` reloads configuration; restart after a JAR upgrade.
+3. Restart Paper to generate `config.yml` and `config-deathmessages.yml` in `plugins/VanillaPlusSuite/`.
+4. Run `/vps reload` to apply config edits. Restart Paper after replacing the JAR.
 
-**Upgrades:** an existing configuration is not automatically overwritten. Compare your current `config.yml` with the newly bundled [`src/main/resources/config.yml`](src/main/resources/config.yml) and manually merge new options. Back up your config first.
+**Upgrades** — Missing options are added automatically, and existing settings are preserved. The plugin backs up each existing file before rewriting it. Review both YAML files after the first restart, especially if you customized death messages.
 
 ## Commands
 
 | Command | Description | Permission |
 | --- | --- | --- |
-| `/vps reload` | Reload the configuration and relevant tasks. | `vanillaplussuite.admin` |
+| `/vps reload` | Reload both configuration files, relevant tasks, and Welcome Book content. | `vanillaplussuite.admin` |
+| `/vps book` or `/vps book help` | Show available Welcome Book commands. | Everyone |
+| `/vps book open` | Open the latest handbook in-game. | `welcome-book.commands.allow-players` or `vanillaplussuite.admin` |
+| `/vps book menu` | Open the administrator’s book menu in-game. | `vanillaplussuite.admin` |
+| `/vps book give <online-player>` | Give a player an official copy. | `vanillaplussuite.admin` |
+| `/vps book reload` | Validate and reload handbook content. A failed reload keeps the previous book. | `vanillaplussuite.admin` |
+| `/vps book backfill` | Queue eligible existing players for delivery on their next join. | `vanillaplussuite.admin` |
+| `/vps book status` | Show handbook status and delivery counts. | `vanillaplussuite.admin` |
 | `/afk` | Manually toggle AFK status (subject to a configurable cooldown). | `vanillaplussuite.afk` |
 | `/sign color red [1-4]` | Colour all lines or the specified line on a targeted sign. | `vanillaplussuite.sign.color` |
 | `/sign color #FF69B4 [1-4]` | Apply RGB text colour. | `vanillaplussuite.sign.hex` |
@@ -151,6 +175,19 @@ Folia compatibility is **not** claimed.
 
 Sign commands target the **front** of the sign you are looking at (default maximum distance: 6 blocks). Omit the optional line number to affect all four lines. Waxed signs and registered WayBridge signs cannot be changed. Normal players may only style recorded signs that they own; legacy/untracked signs require the administrative bypass permission. Sign formatting is not a replacement for a land-claim plugin.
 
+### Sign command tab completion
+
+`/sign` offers context-sensitive tab completion, filtered by the player's permissions and enabled configuration:
+
+- `/sign <Tab>` — available subcommands (`help`, `color`, `bold`, `italic`, `reset`, `glow`, `unglow`).
+- `/sign color <Tab>` — available named text colours (and a sample `#RRGGBB` value when hex colours are permitted).
+- `/sign color red <Tab>` — line numbers `1`, `2`, `3`, `4` (omit the number to colour the whole sign).
+- `/sign bold <Tab>`, `/sign italic <Tab>`, `/sign reset <Tab>` — line numbers `1` to `4`.
+- `/sign glow <Tab>` — supported dye names and a sample hex colour. Glow affects the entire front face, so it has no line-number argument.
+- `/sign unglow` and `/sign help` — no extra arguments.
+
+Autocomplete does not bypass wax, sign ownership, WayBridge protection or other command checks.
+
 ### Sign formatting syntax
 
 When the corresponding settings and permissions allow it, the sign editor accepts standard colour codes (`&aWelcome`), formatting (`&lImportant`), and RGB colours (`&#FF69B4Pink`). This module does not increase the vanilla sign character limit.
@@ -159,7 +196,7 @@ When the corresponding settings and permissions allow it, the sign editor accept
 
 | Node | Purpose | Default |
 | --- | --- | --- |
-| `vanillaplussuite.admin` | `/vps reload` | OP |
+| `vanillaplussuite.admin` | Reload configuration and manage the Welcome Book | OP |
 | `vanillaplussuite.afk` | `/afk` | Everyone |
 | `vanillaplussuite.sign.color` | Named colours / legacy colour codes | Everyone |
 | `vanillaplussuite.sign.hex` | RGB sign colours | Everyone |
@@ -171,7 +208,7 @@ Permissions can be managed with LuckPerms. They do not override a disabled modul
 
 ## Configuration
 
-The complete bundled configuration (including the death-message library) is in [`src/main/resources/config.yml`](src/main/resources/config.yml). Most modules have an `enabled` toggle. The examples below reflect the **bundled configuration**, including your selected defaults. Existing installations retain their own config until it is updated manually.
+Most module settings are in [`config.yml`](src/main/resources/config.yml). Death announcements use [`config-deathmessages.yml`](src/main/resources/config-deathmessages.yml). The examples below use the bundled defaults.
 
 ### Sign glow controls
 
@@ -390,6 +427,8 @@ stackable-consumables:
   stew-stack-size: 16
   bucket-stack-size: 16
   cake-stack-size: 16
+  boat-stack-size: 16
+  minecart-stack-size: 16
   mushroom-stew: true
   rabbit-stew: true
   beetroot-soup: true
@@ -399,11 +438,13 @@ stackable-consumables:
   milk-buckets: true
   powder-snow-buckets: true
   cake: true
+  boats: true
+  minecarts: true
 ```
 
-Because existing server configurations are **not automatically overwritten**, merge these new sections into the live `plugins/VanillaPlusSuite/config.yml` when upgrading. The stack size override is an item metadata feature, and its interactions with other inventory plugins should be tested.
+Existing `config.yml` files receive **missing configuration keys automatically** during startup and `/vps reload`; administrator-defined values are not replaced. The migration makes a dated backup before modifying an existing file. The stack size override is an item metadata feature; test compatibility with other inventory plugins.
 
-### Custom death messages
+### Custom death messages (`config-deathmessages.yml`)
 
 ```yaml
 death-messages:
@@ -423,15 +464,20 @@ death-messages:
       - "{player} discovered that Hard difficulty is aptly named."
 ```
 
-This is a **shortened example**, not the full configurable message library. See `config.yml` for every death category. The `{player}` placeholder identifies the deceased; `{killer}` is intended for PvP messages. Grave coordinates are private and separate from public death announcements.
+This is a **shortened example**, not the full configurable library. The complete **164 bundled default messages across 19 categories** live in [`src/main/resources/config-deathmessages.yml`](src/main/resources/config-deathmessages.yml) and are loaded from `plugins/VanillaPlusSuite/config-deathmessages.yml` at runtime. The `{player}` placeholder identifies the deceased; `{killer}` is for PvP messages. Grave coordinates remain private.
+
+> [!IMPORTANT]
+> **Automatic migration from earlier releases:** On server startup (and `/vps reload`), VanillaPlusSuite checks for the legacy `death-messages` section in `config.yml`. If no separate death-messages file exists, it copies the existing enable/replace/environment values and **all custom lists** to `config-deathmessages.yml`, filling missing categories with bundled defaults. It then removes the legacy section from `config.yml` and adds any missing main-config options without changing values already set by administrators. **Existing lists are preserved, not silently replaced by the larger default library.** To adopt the new default messages for an existing category, edit that category in the external file explicitly. If the external file already exists, it takes precedence; the legacy section is backed up before removal. Existing files are backed up as `config.yml.backup-YYYYMMDD-HHMMSS-SSS` (and similarly for the separate file if updated). Both YAML files reload with `/vps reload`; `/vps book reload` reloads handbook content only.
+
+Migration stops rather than overwriting invalid YAML, and the last backup can be restored manually if necessary. Bukkit's YAML writer attempts to preserve comments, although it may normalize YAML formatting when adding missing settings.
 
 ## Design and compatibility notes
 
 - Intended for near-vanilla **Hard Survival**: AFK status is cosmetic/social, while Armored Elytras and Silk Touch budding-amethyst harvesting are explicit gameplay exceptions.
 - Other plugins managing scoreboards, custom inventories, item metadata, signs, display entities, or bee AI may cause conflicts. Test changes on a staging server.
 - The Mob Silencing indicator uses independent text displays and updates their positions each tick near players; monitor performance with unusually large numbers of silenced mobs.
-- Stacked foods, filled buckets, and cakes need compatibility testing with other item-modifying plugins and automated inventory systems. Powder snow placement from a stack was verified after the v1.4.7 correction; full-inventory and cauldron cases still warrant testing.
-- Experimental bee behaviour has not been fully validated over long periods.
+- Stacked foods, filled buckets, cakes, boats, and minecarts need compatibility testing with other item-modifying plugins and automated inventory systems. Powder snow placement from a stack was verified after the v1.4.7 correction; full-inventory and cauldron cases still warrant testing.
+- Experimental bee behaviour has not been fully validated over long periods, but looks good so far after a week or so.
 - Passive item lifetimes may increase entity counts; indefinite preservation should be used cautiously. Passive drop attribution is proximity-based.
 - Using workstations for Armored Elytras supports normal clicks and shift-clicks; test unusual third-party inventory interactions before production use.
 
@@ -441,6 +487,7 @@ This is a **shortened example**, not the full configurable message library. See 
 - **Author:** iruixos
 - **Platform:** Paper
 - **Package:** `com.iruixos.vanillaplussuite`
+- **Help website** [help.iruixos.com](https://help.iruixos.com)
 - **Notes:** This project contains AI-generated code, but was tested by a human in a real PaperMC server :)
 
 ## License
