@@ -107,7 +107,7 @@ final class DeathSites {
             try {
                 switch (name) {
                     case "WorldGuard" -> {
-                        if (!WorldGuardSigns.allowsDeathChest(world, box)) return false;
+                        if (!WorldGuardAccess.allowsDeathChest(world, box)) return false;
                     }
                     case "LWC" -> {
                         if (locked(other, world, box)) return false;
@@ -131,8 +131,8 @@ final class DeathSites {
 
     private boolean locked(Plugin other, World world, BoundingBox box) throws ReflectiveOperationException {
         Object lwc = other.getClass().getMethod("getLWC").invoke(other);
-        Object db = lwc.getClass().getMethod("getPhysicalDatabase").invoke(lwc);
-        if (!Boolean.TRUE.equals(db.getClass().getMethod("isConnectionUsable").invoke(db))) return true;
+        Object db = lockDatabase(lwc);
+        if (db == null) return true;
         var lookup = db.getClass().getMethod("loadProtection", String.class, int.class, int.class, int.class);
         for (int x = (int) box.getMinX(); x < box.getMaxX(); x++)
             for (int y = (int) box.getMinY(); y < box.getMaxY(); y++)
@@ -141,27 +141,31 @@ final class DeathSites {
         return false;
     }
 
+    private static Object lockDatabase(Object lwc) throws ReflectiveOperationException {
+        Object db = lwc.getClass().getMethod("getPhysicalDatabase").invoke(lwc);
+        return Boolean.TRUE.equals(db.getClass().getMethod("isConnectionUsable").invoke(db)) ? db : null;
+    }
+
     boolean mayClaim(Player player, DeathGrave.Site site) {
+        World world = player.getWorld();
+        if (!site.world().equals(world.getUID())) return false;
         var providers = plugin.getServer().getPluginManager();
         var guard = providers.getPlugin("WorldGuard");
         var locks = providers.getPlugin("LWC");
-        if (guard == null && locks == null) return true;
         try {
+            if (guard != null && (!guard.isEnabled() || !WorldGuardAccess.allowsDeathClaim(player, site)))
+                return false;
+            if (locks == null) return true;
+            if (!locks.isEnabled()) return false;
+            Object api = locks.getClass().getMethod("getLWC").invoke(locks);
+            if (lockDatabase(api) == null) return false;
+            var lookup = api.getClass().getMethod("findProtection", Location.class);
             for (int i = 0; i < site.boxes(); i++) {
-                Block chest = site.chest(player.getWorld(), i);
-                if (guard != null && (!guard.isEnabled() || !WorldGuardSigns.allowsDeathClaim(player, chest)))
+                Block chest = site.chest(world, i);
+                Object lock = lookup.invoke(api, chest.getLocation());
+                if (lock != null && !Boolean.TRUE.equals(api.getClass()
+                        .getMethod("canAccessProtection", Player.class, Block.class).invoke(api, player, chest)))
                     return false;
-                if (locks != null) {
-                    if (!locks.isEnabled()) return false;
-                    Object api = locks.getClass().getMethod("getLWC").invoke(locks);
-                    Object lock =
-                            api.getClass().getMethod("findProtection", Location.class).invoke(api, chest.getLocation());
-                    if (lock != null
-                            && !Boolean.TRUE.equals(api.getClass()
-                                            .getMethod("canAccessProtection", Player.class, Block.class)
-                                            .invoke(api, player, chest)))
-                        return false;
-                }
             }
             return true;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {

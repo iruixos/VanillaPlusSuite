@@ -10,10 +10,27 @@ import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 
 /** Loaded only when the optional WorldGuard provider is active. */
-final class WorldGuardSigns {
-    static boolean allowsDeathClaim(Player player, Block chest) {
-        return WorldGuardPlugin.inst().createProtectionQuery().testBlockInteract(player, chest);
+final class WorldGuardAccess {
+    static boolean allowsDeathClaim(Player player, DeathGrave.Site site) {
+        var provider = WorldGuardPlugin.inst();
+        var local = provider.wrapPlayer(player);
+        var world = player.getWorld();
+        var sessions = WorldGuard.getInstance().getPlatform().getSessionManager();
+        boolean bypass = sessions.hasBypass(local, BukkitAdapter.adapt(world));
+        // The shared cache can predate a region edit. Query the entire site in this claim,
+        // including overflow chests, even when the player clicked the glowstone.
+        var current = new RegionQuery(new QueryCache());
+        var interactions = provider.createProtectionQuery();
+        for (int i = 0; i < site.boxes(); i++) {
+            Block chest = site.chest(world, i);
+            if (!bypass && !current.testBuild(BukkitAdapter.adapt(chest.getLocation()), local, Flags.CHEST_ACCESS))
+                return false;
+            // Respect other protection listeners and WorldGuard's sign locks as well.
+            if (!interactions.testBlockInteract(player, chest)) return false;
+        }
+        return true;
     }
+
     static boolean allowsDeathChest(org.bukkit.World world, org.bukkit.util.BoundingBox bounds) {
         var manager = WorldGuard.getInstance().getPlatform().getRegionContainer().get(BukkitAdapter.adapt(world));
         if (manager == null) return false;
@@ -30,7 +47,7 @@ final class WorldGuardSigns {
                 == com.sk89q.worldguard.protection.flags.StateFlag.State.ALLOW);
     }
 
-    static boolean allows(Player player, Block sign) {
+    static boolean allowsSignEdit(Player player, Block sign) {
         var local = WorldGuardPlugin.inst().wrapPlayer(player);
         var platform = WorldGuard.getInstance().getPlatform();
         if (platform.getGlobalStateManager().get(BukkitAdapter.adapt(sign.getWorld())).signChestProtection
@@ -43,5 +60,5 @@ final class WorldGuardSigns {
         return platform.getSessionManager().hasBypass(local, BukkitAdapter.adapt(sign.getWorld()))
                 || new RegionQuery(new QueryCache()).testBuild(BukkitAdapter.adapt(sign.getLocation()), local, Flags.BLOCK_PLACE);
     }
-    private WorldGuardSigns() {}
+    private WorldGuardAccess() {}
 }

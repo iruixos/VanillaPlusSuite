@@ -382,7 +382,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             if (!installed.isEnabled()) return false;
             try {
                 if (provider.equals("WorldGuard")) {
-                    if (!WorldGuardSigns.allows(player, block)) return false;
+                    if (!WorldGuardAccess.allowsSignEdit(player, block)) return false;
                 } else {
                     Object lwc = installed.getClass().getMethod("getLWC").invoke(installed);
                     Object protection = lwc.getClass().getMethod("findProtection", Location.class).invoke(lwc, block.getLocation());

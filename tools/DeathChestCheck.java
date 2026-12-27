@@ -456,6 +456,41 @@ public class DeathChestCheck {
                         && graves.at(b) == null, "public click after clock rollback cannot replay escrow");
     }
 
+    public interface LockPlugin extends org.bukkit.plugin.Plugin {
+        Locks getLWC();
+    }
+    public interface Locks {
+        Locks getPhysicalDatabase();
+        boolean isConnectionUsable();
+        Object findProtection(Location block);
+        boolean canAccessProtection(Player player, Block block);
+    }
+
+    void lockChanges() {
+        var p = player("LockCheck");
+        var e = die(p, Collections.nCopies(28, ItemStack.of(Material.ENDER_PEARL, 16)));
+        var first = graves.location(e).getBlock();
+        var second = first.getRelative(BlockFace.EAST);
+        var provider = mock(LockPlugin.class);
+        var locks = mock(Locks.class);
+        when(providers.getPlugin("LWC")).thenReturn(provider);
+        when(provider.isEnabled()).thenReturn(true);
+        when(provider.getLWC()).thenReturn(locks);
+        when(locks.getPhysicalDatabase()).thenReturn(locks);
+        click(p, first);
+        require(p.getInventory().isEmpty(), "unavailable lock data pauses collection");
+        when(locks.isConnectionUsable()).thenReturn(true);
+        when(locks.findProtection(second.getLocation())).thenReturn(new Object());
+        click(p, first.getRelative(BlockFace.DOWN));
+        require(p.getInventory().isEmpty(), "overflow lock applies from glowstone");
+        verify(locks).canAccessProtection(p, second);
+        when(locks.canAccessProtection(p, second)).thenReturn(true);
+        click(p, first);
+        require(p.getInventory().contains(Material.ENDER_PEARL, 28 * 16) && graves.at(first) == null,
+                "lock access restored and all contents delivered");
+        when(providers.getPlugin("LWC")).thenReturn(null);
+    }
+
     void lateWithdrawal() throws Exception {
         var p = player("Revived");
         for (boolean cancelled : List.of(true, false)) {
@@ -632,6 +667,8 @@ public class DeathChestCheck {
             out.println("PASS 72-hour boundary, public native copper chest, overflow, cached chunk handoff and public "
                         + "claim");
             check.publicClockRollback();
+            check.lockChanges();
+            out.println("PASS LWC API fixture for unavailable storage, locked overflow and restored access");
             check.lateWithdrawal();
             out.println("PASS post-release clock rollback, large-area reservations, late cancellation and retention");
             check.hologramAndDeliveryReplay();
