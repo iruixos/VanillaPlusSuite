@@ -3,9 +3,7 @@ package com.iruixos.vanillaplussuite;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.Beehive;
-import org.bukkit.block.data.type.*;
 import org.bukkit.entity.Bee;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -23,6 +21,7 @@ import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.world.ChunkUnloadEvent;
 import com.destroystokyo.paper.event.entity.EntityAddToWorldEvent;
+import com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent;
 
 /** Conservative, loaded-chunk-only bee colony assistance. No honey is created directly. */
 public final class BeeColonyCooperation implements Listener {
@@ -40,6 +39,7 @@ public final class BeeColonyCooperation implements Listener {
     private record HiveIndex(long scanned, Set<Location> hives) {}
     private final Map<ChunkKey, HiveIndex> hiveIndex = new HashMap<>();
     private final LinkedHashSet<ChunkKey> wanted = new LinkedHashSet<>();
+    private final Map<UUID, Set<UUID>> loadedBees = new HashMap<>();
     private final LinkedHashSet<UUID> bees = new LinkedHashSet<>();
     private long nextRound;
     private long tick;
@@ -56,18 +56,31 @@ public final class BeeColonyCooperation implements Listener {
     private boolean enabled() { return setting("enabled", false); }
 
     public void restart() {
-        stop();
-        if (!enabled()) return;
+        boolean active = enabled();
+        reset(active);
+        if (!active) return;
         nextRound = 1;
         tick = 0;
         task = Bukkit.getScheduler().runTaskTimer(plugin, this::work, 1L, 1L);
     }
 
     public void stop() {
+        reset(false);
+    }
+
+    private void reset(boolean track) {
         if (task != null) { task.cancel(); task = null; }
         if (restoreTask != null) { restoreTask.cancel(); restoreTask = null; }
         deferredRestores.clear();
-        for (World world : Bukkit.getWorlds()) for (Bee bee : world.getEntitiesByClass(Bee.class)) restore(bee, true);
+        // Seed once alongside the existing visit restoration. Entity events maintain membership
+        // between reloads, including hive entry, world changes and chunk unloads.
+        loadedBees.clear();
+        for (World world : Bukkit.getWorlds()) {
+            for (Bee bee : world.getEntitiesByClass(Bee.class)) {
+                restore(bee, true);
+                if (track) track(world, bee);
+            }
+        }
         hiveIndex.clear(); wanted.clear(); bees.clear(); lastSearch.clear(); observedHoney.clear();
     }
 
@@ -127,9 +140,25 @@ public final class BeeColonyCooperation implements Listener {
             bee.getPersistentDataContainer().set(guestEntered, PersistentDataType.BYTE, (byte) 1);
     }
 
+    private void track(World world, Bee bee) {
+        loadedBees.computeIfAbsent(world.getUID(), ignored -> new HashSet<>()).add(bee.getUniqueId());
+    }
+
     @EventHandler public void added(EntityAddToWorldEvent event) {
-        if (event.getEntity() instanceof Bee bee && bee.getPersistentDataContainer().has(originalHive))
+        if (!(event.getEntity() instanceof Bee bee)) return;
+        if (task != null) track(event.getWorld(), bee);
+        if (bee.getPersistentDataContainer().has(originalHive))
             Bukkit.getScheduler().runTask(plugin, () -> { if (bee.isValid()) restore(bee, !enabled()); });
+    }
+
+    @EventHandler public void removed(EntityRemoveFromWorldEvent event) {
+        if (!(event.getEntity() instanceof Bee bee)) return;
+        UUID id = bee.getUniqueId(), world = event.getWorld().getUID();
+        var active = loadedBees.get(world);
+        if (active != null && active.remove(id) && active.isEmpty()) loadedBees.remove(world);
+        bees.remove(id);
+        deferredRestores.remove(id);
+        lastSearch.remove(id);
     }
 
     private Set<Location> hives(World world, int cx, int cz) {
@@ -167,7 +196,7 @@ public final class BeeColonyCooperation implements Listener {
         if (!validHive(block.getLocation())) return false;
         if (block.getType() == Material.BEEHIVE && !setting("include-beehives", true)) return false;
         if (block.getType() == Material.BEE_NEST && !setting("include-bee-nests", true)) return false;
-        if (!(block.getState() instanceof Beehive hive)) return false;
+        if (!(block.getState(false) instanceof Beehive hive)) return false;
         if (hive.getEntityCount() >= hive.getMaxEntities()) return false;
         if (requireEmpty && hive.getEntityCount() != 0) return false;
         if (setting("ignore-full-hives", true) && block.getBlockData() instanceof org.bukkit.block.data.type.Beehive data
@@ -196,10 +225,13 @@ public final class BeeColonyCooperation implements Listener {
         tick++;
         if (tick >= nextRound) {
             nextRound = tick + Math.max(40, number("scan-interval-ticks", 100));
-            for (World world : Bukkit.getWorlds()) if (!world.getPlayers().isEmpty())
-                for (Bee bee : world.getEntitiesByClass(Bee.class)) bees.add(bee.getUniqueId());
-            long now = System.currentTimeMillis();
-            lastSearch.values().removeIf(at -> now-at > Math.max(60000L, number("search-cooldown-seconds",30)*2000L));
+            Set<UUID> worlds = new HashSet<>();
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                UUID world = player.getWorld().getUID();
+                if (worlds.add(world)) bees.addAll(loadedBees.getOrDefault(world, Set.of()));
+            }
+            long cutoff = System.currentTimeMillis() - Math.max(60_000L, number("search-cooldown-seconds", 30) * 2000L);
+            lastSearch.values().removeIf(at -> at < cutoff);
             if (setting("activity-particles",true)) showActivity();
         }
         for (int i=0; i<3 && !wanted.isEmpty(); i++) indexChunk(wanted.removeFirst());
@@ -260,7 +292,7 @@ public final class BeeColonyCooperation implements Listener {
                 || !event.getPlayer().isSneaking()
                 || !event.getPlayer().getInventory().getItemInMainHand().getType().isAir()) return;
         Block block = event.getClickedBlock();
-        if (block == null || !(block.getState() instanceof Beehive hive)) return;
+        if (block == null || !hiveType(block.getType()) || !(block.getState(false) instanceof Beehive hive)) return;
         int honey = block.getBlockData() instanceof org.bukkit.block.data.type.Beehive data ? data.getHoneyLevel() : 0;
         PluginMessages.send(event.getPlayer(), "Hive: " + hive.getEntityCount() + "/" + hive.getMaxEntities()
                 + " bees inside | Honey: " + honey + "/5");

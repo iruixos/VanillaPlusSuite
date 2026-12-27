@@ -4,7 +4,6 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.Color;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -45,6 +44,9 @@ public final class MobSilencing implements Listener {
     private final Map<UUID, UUID> indicators = new HashMap<>();
     private BukkitTask indicatorTask;
     private BukkitTask followTask;
+    private int range;
+    private boolean showUnnamed;
+    private Component marker;
 
     public MobSilencing(VanillaPlusSuite plugin) {
         this.plugin = plugin;
@@ -55,6 +57,12 @@ public final class MobSilencing implements Listener {
         stop();
         if (!plugin.getConfig().getBoolean("mob-silencing.enabled", true)
                 || !plugin.getConfig().getBoolean("mob-silencing.indicator.enabled", true)) return;
+        range = Math.clamp(plugin.getConfig().getInt("mob-silencing.indicator.visible-range", 16), 2, 64);
+        showUnnamed = plugin.getConfig().getBoolean("mob-silencing.indicator.show-on-unnamed-mobs", true);
+        String text = plugin.getConfig().getString("mob-silencing.indicator.text", "[SILENCED]");
+        String colorName = plugin.getConfig().getString("mob-silencing.indicator.color", "gray");
+        NamedTextColor color = NamedTextColor.NAMES.value(colorName.toLowerCase(Locale.ROOT).replace('-', '_'));
+        marker = Component.text(text, color == null ? NamedTextColor.GRAY : color);
         // Periodic reconciliation also handles renamed mobs, freshly loaded mobs,
         // despawns, player arrivals, and configuration reloads without saving helpers.
         indicatorTask = Bukkit.getScheduler().runTaskTimer(plugin, this::updateIndicators, 20L, 10L);
@@ -65,23 +73,20 @@ public final class MobSilencing implements Listener {
     public void stop() {
         if (indicatorTask != null) { indicatorTask.cancel(); indicatorTask = null; }
         if (followTask != null) { followTask.cancel(); followTask = null; }
-        for (UUID id : indicators.values()) {
-            Entity entity = Bukkit.getEntity(id);
-            if (entity != null && entity.isValid()) entity.remove();
-        }
-        indicators.clear();
+        removeAllIndicators();
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onNameTagUse(PlayerInteractEntityEvent event) {
-        if (!plugin.getConfig().getBoolean("mob-silencing.enabled", true)) return;
         if (event.getHand() != EquipmentSlot.HAND) return;
         if (!(event.getRightClicked() instanceof LivingEntity mob)
                 || mob instanceof Player || mob instanceof ArmorStand) return;
 
         Player player = event.getPlayer();
+        if (player.getGameMode() == GameMode.SPECTATOR) return;
         ItemStack held = player.getInventory().getItemInMainHand();
-        if (held.getType() != Material.NAME_TAG || held.getAmount() < 1) return;
+        if (held.getType() != Material.NAME_TAG || held.getAmount() < 1
+                || !plugin.getConfig().getBoolean("mob-silencing.enabled", true)) return;
         ItemMeta meta = held.getItemMeta();
         if (meta == null || !meta.hasCustomName()) return;
         String tagName = PlainTextComponentSerializer.plainText()
@@ -119,8 +124,7 @@ public final class MobSilencing implements Listener {
             consume(player, held);
             notify(player, "Mob sounds restored. Its custom name is unchanged.");
         }
-        // Show the indicator promptly instead of waiting for the next scan.
-        if (silencing && indicatorTask != null) updateIndicators();
+        if (silencing && indicatorTask != null && visible(mob, player.getLocation())) updateDisplay(mob);
     }
 
     private void consume(Player player, ItemStack held) {
@@ -136,25 +140,20 @@ public final class MobSilencing implements Listener {
         }
     }
 
+    private boolean visible(LivingEntity mob, Location viewer) {
+        return (showUnnamed || mob.isCustomNameVisible() && mob.customName() != null)
+                && mob.getWorld().equals(viewer.getWorld()) && mob.getLocation().distanceSquared(viewer) <= range * range;
+    }
+
     private void updateIndicators() {
-        if (!plugin.getConfig().getBoolean("mob-silencing.enabled", true)
-                || !plugin.getConfig().getBoolean("mob-silencing.indicator.enabled", true)) {
-            removeAllIndicators();
-            return;
-        }
-        int range = Math.max(2, Math.min(64,
-                plugin.getConfig().getInt("mob-silencing.indicator.visible-range", 16)));
-        boolean showUnnamed = plugin.getConfig().getBoolean("mob-silencing.indicator.show-on-unnamed-mobs", true);
         Set<UUID> visibleMobs = new HashSet<>();
         for (Player viewer : Bukkit.getOnlinePlayers()) {
-            for (Entity candidate : viewer.getNearbyEntities(range, range, range)) {
-                if (!(candidate instanceof LivingEntity mob)
-                        || mob instanceof Player || mob instanceof ArmorStand
-                        || !mob.getPersistentDataContainer().has(silenceKey, PersistentDataType.BYTE)) continue;
-                if (!showUnnamed && (mob.customName() == null || !mob.isCustomNameVisible())) continue;
-                if (mob.getLocation().distanceSquared(viewer.getLocation()) > (double) range * range) continue;
+            Location at = viewer.getLocation();
+            for (LivingEntity mob : viewer.getWorld().getNearbyLivingEntities(at, range, range, range)) {
+                if (mob instanceof Player || mob instanceof ArmorStand || visibleMobs.contains(mob.getUniqueId())
+                        || !mob.getPersistentDataContainer().has(silenceKey, PersistentDataType.BYTE)
+                        || !visible(mob, at)) continue;
                 visibleMobs.add(mob.getUniqueId());
-                // Persistence is attached to the mob, never to the display entity.
                 if (!mob.isSilent()) mob.setSilent(true);
                 updateDisplay(mob);
             }
@@ -181,19 +180,11 @@ public final class MobSilencing implements Listener {
                 spawned.setSeeThrough(false);
                 spawned.setBackgroundColor(Color.fromARGB(0, 0, 0, 0));
                 spawned.setTeleportDuration(1);
+                spawned.text(marker);
             });
+            if (!display.isValid()) return;
             indicators.put(mobId, display.getUniqueId());
         }
-        String marker = plugin.getConfig().getString("mob-silencing.indicator.text", "[SILENCED]");
-        String colorName = plugin.getConfig().getString("mob-silencing.indicator.color", "gray");
-        NamedTextColor color = NamedTextColor.NAMES.value(colorName.toLowerCase(Locale.ROOT).replace('-', '_'));
-
-        // Always keep the TextDisplay independent. Minecraft suppresses a mob's
-        // native nametag when a display rides it, so passenger attachment cannot
-        // preserve normal names reliably. Per-tick following keeps both visible.
-        if (display.isInsideVehicle()) display.leaveVehicle();
-        display.text(Component.text(marker, color == null ? NamedTextColor.GRAY : color));
-        syncFallbackPosition(mob, display);
     }
 
     private void syncFallbackPosition(LivingEntity mob, TextDisplay display) {
@@ -208,7 +199,8 @@ public final class MobSilencing implements Listener {
         // One position update per server tick for all nearby silenced mobs.
         // There are no attachments, so mounting, passengers, and native mob
         // names are unaffected. The slower scan manages visibility and cleanup.
-        for (Map.Entry<UUID, UUID> entry : new HashMap<>(indicators).entrySet()) {
+        if (indicators.isEmpty()) return;
+        for (var entry : List.copyOf(indicators.entrySet())) {
             Entity entity = Bukkit.getEntity(entry.getKey());
             Entity candidate = Bukkit.getEntity(entry.getValue());
             if (!(entity instanceof LivingEntity mob) || !mob.isValid()
