@@ -30,7 +30,8 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
+import io.papermc.paper.datacomponent.DataComponentTypes;
+import io.papermc.paper.datacomponent.item.UseRemainder;
 import org.bukkit.scheduler.BukkitTask;
 
 /**
@@ -43,6 +44,7 @@ import org.bukkit.scheduler.BukkitTask;
 final class StackableConsumables implements Listener {
     private final VanillaPlusSuite plugin;
     private BukkitTask task;
+    private final EnumMap<Material, Integer> sizes = new EnumMap<>(Material.class);
     private final Map<Object, DirtyInventory> dirty = new LinkedHashMap<>();
     private final Map<UUID, List<SnowUse>> snowUses = new HashMap<>();
 
@@ -68,7 +70,12 @@ final class StackableConsumables implements Listener {
 
     void restart() {
         stop();
-        if (!enabled()) return;
+        if (!plugin.getConfig().getBoolean("stackable-consumables.enabled", true)) return;
+        // Resolve material families and per-family options once, outside the inventory and hopper listeners.
+        for (Material type : Material.values()) {
+            int size = configuredSize(type);
+            if (size > 0) sizes.put(type, size);
+        }
         for (Player player : Bukkit.getOnlinePlayers()) {
             queue(player.getInventory(), -1);
             queue(player.getOpenInventory().getTopInventory(), -1);
@@ -76,6 +83,7 @@ final class StackableConsumables implements Listener {
     }
 
     void stop() {
+        sizes.clear();
         dirty.clear();
         snowUses.clear();
         if (task != null) {
@@ -85,11 +93,14 @@ final class StackableConsumables implements Listener {
     }
 
     private boolean enabled() {
-        return plugin.getConfig().getBoolean("stackable-consumables.enabled", true);
+        return !sizes.isEmpty();
     }
 
-    private int stackSize(Material type) {
-        if (!enabled()) return 0;
+    int stackSize(Material type) {
+        return sizes.getOrDefault(type, 0);
+    }
+
+    private int configuredSize(Material type) {
         String base = "stackable-consumables.";
         // Check all vanilla boat/raft wood variants (including chest versions),
         // and all vanilla minecart variants without hardcoding future species.
@@ -147,33 +158,26 @@ final class StackableConsumables implements Listener {
                 || type == Material.BEETROOT_SOUP || type == Material.SUSPICIOUS_STEW;
     }
 
-    private ItemStack prepare(ItemStack original) {
-        if (original == null || original.getType().isAir()) return original;
-        int size = stackSize(original.getType());
-        if (size <= 0) return original;
-        ItemMeta previous = original.getItemMeta();
-        if (previous == null) return original;
-        boolean needsSize = !previous.hasMaxStackSize() || previous.getMaxStackSize() != size;
-        boolean needsBowl = soup(original.getType()) && !previous.hasUseRemainder();
-        // Milk is consumed as food and needs a container remainder. Powder snow
-        // is PLACED like a block, so assigning a use_remainder BUCKET to it can
-        // double-apply vanilla's own replacement logic. Remove only the vanilla
-        // BUCKET remainder previously written by VanillaPlusSuite 1.4.7.
-        boolean needsBucket = original.getType() == Material.MILK_BUCKET && !previous.hasUseRemainder();
-        boolean removeSnowRemainder = original.getType() == Material.POWDER_SNOW_BUCKET
-                && previous.hasUseRemainder() && previous.getUseRemainder() != null
-                && previous.getUseRemainder().getType() == Material.BUCKET
-                && previous.getUseRemainder().getAmount() == 1;
-        if (!needsSize && !needsBowl && !needsBucket && !removeSnowRemainder) return original;
+    ItemStack prepare(ItemStack original) {
+        if (original == null) return null;
+        Material type = original.getType();
+        int size = stackSize(type);
+        // Custom items with durability cannot also be stackable. Leave their data to the owner.
+        if (size <= 0 || original.isEmpty() || original.hasData(DataComponentTypes.MAX_DAMAGE)) return original;
+        Material container = soup(type) ? Material.BOWL : type == Material.MILK_BUCKET ? Material.BUCKET : null;
+        boolean addContainer = container != null && !original.hasData(DataComponentTypes.USE_REMAINDER);
+        boolean removeLegacyBucket = false;
+        if (type == Material.POWDER_SNOW_BUCKET && original.isDataOverridden(DataComponentTypes.USE_REMAINDER)) {
+            // 1.4.7 assigned one plain bucket. A named or otherwise customized remainder belongs to another plugin.
+            var remainder = original.getData(DataComponentTypes.USE_REMAINDER);
+            removeLegacyBucket = remainder != null && ItemStack.of(Material.BUCKET).equals(remainder.transformInto());
+        }
+        boolean resize = original.getMaxStackSize() != size;
+        if (!resize && !addContainer && !removeLegacyBucket) return original;
         ItemStack updated = original.clone();
-        ItemMeta meta = updated.getItemMeta();
-        if (meta == null) return original;
-        meta.setMaxStackSize(size);
-        // Retain custom use remainders rather than replacing another plugin's metadata.
-        if (needsBowl) meta.setUseRemainder(new ItemStack(Material.BOWL));
-        if (needsBucket) meta.setUseRemainder(new ItemStack(Material.BUCKET));
-        if (removeSnowRemainder) meta.setUseRemainder(null);
-        updated.setItemMeta(meta);
+        if (resize) updated.setData(DataComponentTypes.MAX_STACK_SIZE, size);
+        if (addContainer) updated.setData(DataComponentTypes.USE_REMAINDER, UseRemainder.useRemainder(ItemStack.of(container)));
+        if (removeLegacyBucket) updated.resetData(DataComponentTypes.USE_REMAINDER);
         return updated;
     }
 
@@ -298,15 +302,15 @@ final class StackableConsumables implements Listener {
         // is not reliably repaired using PlayerBucketEmptyEvent. Snapshot the
         // stack BEFORE vanilla handles the click, then confirm a real block
         // transition on the following tick before restoring any items.
-        if (event.getAction() != Action.RIGHT_CLICK_BLOCK
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK || updated == null
+                || updated.getType() != Material.POWDER_SNOW_BUCKET || updated.getAmount() <= 1
                 || player.getGameMode() == GameMode.CREATIVE
                 || stackSize(Material.POWDER_SNOW_BUCKET) <= 1
                 || event.useItemInHand() == org.bukkit.event.Event.Result.DENY) return;
         Block clicked = event.getClickedBlock();
-        if (clicked == null || updated == null
-                || updated.getType() != Material.POWDER_SNOW_BUCKET
-                || updated.getAmount() <= 1) return;
+        if (clicked == null) return;
         Block adjacent = clicked.getRelative(event.getBlockFace());
+        if (!loaded(adjacent)) return;
         Material clickedBefore = clicked.getType();
         Material adjacentBefore = adjacent.getType();
         final int originalSlot = player.getInventory().getHeldItemSlot();
@@ -323,7 +327,8 @@ final class StackableConsumables implements Listener {
             if (use.confirmation == null || use.confirmation.isCancelled()
                     || use.confirmation instanceof BlockPlaceEvent placement && !placement.canBuild()) return;
             Player live = Bukkit.getPlayer(playerId);
-            if (live == null || !live.isOnline() || !enabled()) return;
+            if (live == null || !live.isOnline() || !enabled() || !live.getWorld().equals(clicked.getWorld())
+                    || !loaded(clicked) || !loaded(adjacent)) return;
             // Only repair a COMPLETED placement. This also prevents adding
             // filled buckets after a protection plugin cancels the action.
             boolean placed = (clickedBefore != Material.POWDER_SNOW
@@ -339,7 +344,8 @@ final class StackableConsumables implements Listener {
             // When vanilla has replaced the entire overstacked solid bucket
             // with ONE empty bucket, relocate that one real bucket to the
             // inventory and restore only the filled buckets that were lost.
-            if (actual == null || actual.getType() != Material.BUCKET || actual.getAmount() != 1) return;
+            if (actual == null || actual.getType() != Material.BUCKET || actual.getAmount() != 1
+                    || actual.hasItemMeta()) return;
             if (slot == EquipmentSlot.HAND) live.getInventory().setItem(originalSlot, remainder);
             else live.getInventory().setItemInOffHand(remainder);
             for (ItemStack overflow : live.getInventory()
@@ -348,6 +354,10 @@ final class StackableConsumables implements Listener {
             }
             live.updateInventory();
         });
+    }
+
+    private static boolean loaded(Block block) {
+        return block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4);
     }
 
     private void confirmSnow(Player player, Block target, EquipmentSlot hand, Cancellable event) {
