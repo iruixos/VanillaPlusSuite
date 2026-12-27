@@ -21,9 +21,10 @@ final class DeathMarkers {
     }
 
     boolean owned(Block block, DeathGrave grave) {
-        return block.getState(false) instanceof TileState state
-                && grave.id().toString().equals(
-                        state.getPersistentDataContainer().get(marker, PersistentDataType.STRING));
+        return block.getState(false) instanceof TileState state && owned(state, grave);
+    }
+    boolean owned(TileState state, DeathGrave grave) {
+        return grave.id().toString().equals(state.getPersistentDataContainer().get(marker, PersistentDataType.STRING));
     }
     private void stamp(TileState state, DeathGrave grave) {
         state.getPersistentDataContainer().set(marker, PersistentDataType.STRING, grave.id().toString());
@@ -56,7 +57,7 @@ final class DeathMarkers {
         List<Inventory> result = new ArrayList<>();
         for (int i = 0; i < g.site().boxes(); i++) {
             Block b = g.site().chest(w, i);
-            if (owned(b, g) && b.getState(false) instanceof Container c) {
+            if (b.getState(false) instanceof Container c && owned(c, g)) {
                 result.add(c instanceof Chest chest ? chest.getBlockInventory() : c.getInventory());
             }
         }
@@ -76,8 +77,9 @@ final class DeathMarkers {
         removeSigns(w, g);
         for (int i = 0; i < g.site().boxes(); i++) {
             Block b = g.site().chest(w, i);
-            if (!owned(b, g) || !(b.getState() instanceof Container container)) continue;
-            if (ordinary || !container.getInventory().isEmpty()) {
+            if (!(b.getState() instanceof Container container) || !owned(container, g)) continue;
+            Inventory local = container instanceof Chest chest ? chest.getBlockInventory() : container.getInventory();
+            if (ordinary || !local.isEmpty()) {
                 container.getPersistentDataContainer().remove(marker);
                 container.update(false, false);
             } else {
@@ -143,7 +145,7 @@ final class DeathMarkers {
     private void removeSigns(World world, DeathGrave g) {
         for (BlockFace face : List.of(BlockFace.NORTH, BlockFace.WEST)) {
             Block b = g.site().chest(world, 0).getRelative(face);
-            if (b.getState(false) instanceof Sign && owned(b, g)) b.setType(Material.AIR, false);
+            if (b.getState(false) instanceof Sign sign && owned(sign, g)) b.setType(Material.AIR, false);
         }
     }
     private Class<?> api() throws ClassNotFoundException {

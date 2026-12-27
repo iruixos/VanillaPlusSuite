@@ -437,6 +437,41 @@ public class DeathChestCheck {
                         == 32 * 16,
                 "public claim via glowstone");
     }
+    void publicClockRollback() throws Exception {
+        var owner = player("Early");
+        var e = die(owner, List.of(ItemStack.of(Material.DIAMOND, 12)));
+        var b = graves.location(e).getBlock();
+        var s = graves.at(b).site();
+        require(graves.intersects(world, new BoundingBox(-3e7, -64, -3e7, 3e7, 320, 3e7)),
+                "world-sized query finds private grave");
+        require(!graves.intersects(world, new BoundingBox(-16, 0, -16, 0, 90, 0)), "adjacent negative chunk");
+        time.instant = time.instant.plus(Duration.ofHours(72));
+        require(!graves.protectedBlock(b), "expired chest released");
+        var box = cell(s.x(), s.y(), s.z()).inventory;
+        box.setItem(0, ItemStack.of(Material.DIAMOND, 4));
+        time.instant = time.instant.minus(Duration.ofHours(1));
+        require(!graves.protectedBlock(b) && !graves.intersects(world, s.bounds()), "public stays public");
+        click(owner, b);
+        require(owner.getInventory().getItem(0).equals(ItemStack.of(Material.DIAMOND, 4)) && box.isEmpty()
+                        && graves.at(b) == null, "public click after clock rollback cannot replay escrow");
+    }
+
+    void lateWithdrawal() throws Exception {
+        var p = player("Revived");
+        for (boolean cancelled : List.of(true, false)) {
+            var e = event(p, List.of(ItemStack.of(Material.IRON_INGOT, 3)));
+            graves.death(e);
+            var b = graves.location(e).getBlock();
+            if (cancelled) e.setCancelled(true);
+            else e.setKeepInventory(true);
+            graves.finalDeath(e);
+            require(graves.at(b) == null && b.isEmpty(), "withdrawn death removes grave and marker");
+            boot();
+            graves.recover(p, true);
+            require(p.getInventory().isEmpty(), "withdrawn death cannot be reclaimed");
+        }
+    }
+
     void golem(Block chest) {
         var golem = mock(CopperGolem.class);
         var target = new ItemTransportingEntityValidateTargetEvent(golem, chest);
@@ -596,6 +631,9 @@ public class DeathChestCheck {
             check.expiry();
             out.println("PASS 72-hour boundary, public native copper chest, overflow, cached chunk handoff and public "
                         + "claim");
+            check.publicClockRollback();
+            check.lateWithdrawal();
+            out.println("PASS post-release clock rollback, large-area reservations, late cancellation and retention");
             check.hologramAndDeliveryReplay();
             out.println("PASS optional hologram create/remove/fallback, interrupted save and idempotent delivery");
             check.emergencyPlayerData();

@@ -11,7 +11,12 @@ record DeathGrave(UUID id, UUID owner, String name, long created, long expires, 
     record Delivery(UUID player, UUID receipt, List<DeathItems.Drop> remaining) {}
     record Site(UUID world, int x, int y, int z, int boxes) {
         Site {
-            if (boxes < 1 || boxes > 14) throw new IllegalArgumentException("Invalid death chest footprint");
+            if (!fits(x, z, boxes)) throw new IllegalArgumentException("Invalid death chest footprint");
+        }
+        // All markers, inventories and the public handoff receipt must share one chunk save.
+        static boolean fits(int x, int z, int boxes) {
+            return boxes >= 1 && boxes <= 14 && (x & 15) >= 1 && (x & 15) + boxes <= 15
+                    && (z & 15) >= 1 && (z & 15) <= 14;
         }
         Block chest(World w, int index) {
             return w.getBlockAt(x + index, y, z);

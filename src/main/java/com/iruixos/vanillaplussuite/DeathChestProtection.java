@@ -30,7 +30,7 @@ final class DeathChestProtection implements Listener {
         return graves.protectedBlock(b);
     }
     private boolean any(List<BlockState> blocks) {
-        return blocks.stream().anyMatch(s -> guarded(s.getBlock()));
+        return graves.hasSites() && blocks.stream().anyMatch(s -> guarded(s.getBlock()));
     }
     private boolean inventory(Inventory inv) {
         if (inv instanceof DoubleChestInventory d) return inventory(d.getLeftSide()) || inventory(d.getRightSide());
@@ -60,6 +60,7 @@ final class DeathChestProtection implements Listener {
     }
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void place(BlockPlaceEvent e) {
+        if (!graves.hasSites()) return;
         Block b = e.getBlockPlaced();
         if (guarded(b) || e instanceof BlockMultiPlaceEvent multi && any(multi.getReplacedBlockStates())) {
             e.setCancelled(true);
@@ -67,7 +68,7 @@ final class DeathChestProtection implements Listener {
         }
         if (b.getBlockData() instanceof Chest) {
             for (BlockFace f : List.of(BlockFace.NORTH, BlockFace.SOUTH, BlockFace.WEST, BlockFace.EAST))
-                if (b.getRelative(f).getType() == b.getType() && graves.deathContainer(b.getRelative(f))
+                if (graves.deathContainer(b.getRelative(f)) && b.getRelative(f).getType() == b.getType()
                         && guarded(b.getRelative(f))) {
                     e.setCancelled(true);
                     return;
@@ -76,10 +77,12 @@ final class DeathChestProtection implements Listener {
     }
     @EventHandler(ignoreCancelled = true)
     public void blast(EntityExplodeEvent e) {
+        if (!graves.hasSites()) return;
         e.blockList().removeIf(this::guarded);
     }
     @EventHandler(ignoreCancelled = true)
     public void blast(BlockExplodeEvent e) {
+        if (!graves.hasSites()) return;
         e.blockList().removeIf(this::guarded);
     }
     @EventHandler(ignoreCancelled = true)
@@ -130,6 +133,7 @@ final class DeathChestProtection implements Listener {
     }
     @EventHandler(priority = EventPriority.HIGHEST)
     public void golemTarget(ItemTransportingEntityValidateTargetEvent e) {
+        if (!graves.hasSites()) return;
         if (!(e.getEntity() instanceof CopperGolem)) return;
         var b = e.getBlock();
         if (graves.deathContainer(b)
@@ -140,6 +144,7 @@ final class DeathChestProtection implements Listener {
     }
     @EventHandler(priority = EventPriority.HIGHEST)
     public void golemSort(ItemTransportingEntitySortEvent e) {
+        if (!graves.hasSites()) return;
         if (e.getEntity() instanceof CopperGolem && hasDeathContainer(e.getContainerInventory()))
             e.setResult(Event.Result.DENY);
     }
@@ -183,24 +188,29 @@ final class DeathChestProtection implements Listener {
     }
     @EventHandler(ignoreCancelled = true)
     public void bucket(PlayerBucketEmptyEvent e) {
+        if (!graves.hasSites()) return;
         if (guarded(e.getBlock()) || guarded(e.getBlockClicked().getRelative(e.getBlockFace()))) e.setCancelled(true);
     }
     @EventHandler(ignoreCancelled = true)
     public void bucket(PlayerBucketFillEvent e) {
+        if (!graves.hasSites()) return;
         if (guarded(e.getBlock())) e.setCancelled(true);
     }
     @EventHandler(ignoreCancelled = true)
     public void dispense(BlockDispenseEvent e) {
+        if (!graves.hasSites()) return;
         if (e.getBlock().getBlockData() instanceof Directional d && guarded(e.getBlock().getRelative(d.getFacing())))
             e.setCancelled(true);
     }
     @EventHandler(ignoreCancelled = true)
     public void extend(BlockPistonExtendEvent e) {
+        if (!graves.hasSites()) return;
         if (guarded(e.getBlock().getRelative(e.getDirection())) || move(e.getBlocks(), e.getDirection()))
             e.setCancelled(true);
     }
     @EventHandler(ignoreCancelled = true)
     public void retract(BlockPistonRetractEvent e) {
+        if (!graves.hasSites()) return;
         if (move(e.getBlocks(), e.getDirection())) e.setCancelled(true);
     }
     private boolean move(List<Block> blocks, BlockFace direction) {
@@ -208,19 +218,23 @@ final class DeathChestProtection implements Listener {
     }
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void open(InventoryOpenEvent e) {
+        if (!graves.hasSites()) return;
         if (inventory(e.getInventory())) e.setCancelled(true);
     }
     @EventHandler(ignoreCancelled = true)
     public void transfer(InventoryMoveItemEvent e) {
+        if (!graves.hasSites()) return;
         if (inventory(e.getSource()) || inventory(e.getDestination())) e.setCancelled(true);
     }
     @EventHandler
     public void prepareTransfer(io.papermc.paper.event.inventory.PrepareHopperTransferEvent e) {
+        if (!graves.hasSites()) return;
         if (inventory(e.getSource()) || inventory(e.getDestination()))
             for (int slot = 0; slot < e.getSource().getSize(); slot++) e.setSlotAllowed(slot, false);
     }
     @EventHandler
     public void hopper(HopperInventorySearchEvent e) {
+        if (!graves.hasSites()) return;
         if (e.getInventory() != null && (guarded(e.getSearchBlock()) || inventory(e.getInventory())))
             e.setInventory(null);
     }

@@ -11,6 +11,8 @@ import org.bukkit.plugin.Plugin;
 import org.bukkit.util.BoundingBox;
 
 final class DeathSites {
+    private static final BlockFace[] SIDES = {BlockFace.NORTH, BlockFace.SOUTH, BlockFace.WEST, BlockFace.EAST};
+    private static final BlockFace[] ACCESS = {BlockFace.WEST, BlockFace.NORTH, BlockFace.SOUTH};
     private final VanillaPlusSuite plugin;
     private final Set<String> warned = new HashSet<>();
     DeathSites(VanillaPlusSuite plugin) {
@@ -29,6 +31,7 @@ final class DeathSites {
         if (boxes < 1 || boxes > 14) return null;
         int low = w.getMinHeight() + 2, high = w.getMaxHeight() - 3;
         int centerY = Math.clamp(origin.getBlockY() + 1, low, high);
+        boolean surfaceSearch = w.getEnvironment() != World.Environment.NETHER;
         int candidates = 0;
         // Check nearest columns first. The surface option also handles a death far below the world.
         for (int radius = 0; radius <= 12; radius++) {
@@ -36,8 +39,7 @@ final class DeathSites {
                 for (int dz = -radius; dz <= radius; dz++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
                     int x = origin.getBlockX() + dx, z = origin.getBlockZ() + dz;
-                    if ((x & 15) < 1 || (x & 15) + boxes > 15 || (z & 15) < 1 || (z & 15) > 14
-                            || !w.isChunkLoaded(x >> 4, z >> 4))
+                    if (!DeathGrave.Site.fits(x, z, boxes) || !w.isChunkLoaded(x >> 4, z >> 4))
                         continue;
                     for (int step = 0; step <= 12; step++) {
                         int y = centerY + ((step & 1) == 0 ? -(step / 2) : (step + 1) / 2);
@@ -48,9 +50,9 @@ final class DeathSites {
                             if (++candidates == 64) return null;
                         }
                     }
+                    if (!surfaceSearch) continue;
                     int y = w.getHighestBlockYAt(x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES) + 2;
-                    if (y < low || y > high || Math.abs(y - centerY) <= 6
-                            || w.getEnvironment() == World.Environment.NETHER)
+                    if (y < low || y > high || Math.abs(y - centerY) <= 6)
                         continue;
                     var surface = new DeathGrave.Site(w.getUID(), x, y, z, boxes);
                     if (free(w, surface) && clearOfEntities(w, surface, player)) {
@@ -75,18 +77,18 @@ final class DeathSites {
     private boolean free(World w, DeathGrave.Site site) {
         for (int i = 0; i < site.boxes(); i++) {
             Block chest = site.chest(w, i);
-            var floor = chest.getRelative(0, -2, 0);
-            if (!floor.getType().isOccluding() || floor.getType() == Material.MAGMA_BLOCK || !chest.isEmpty()
+            Material floor = chest.getRelative(0, -2, 0).getType();
+            if (!floor.isOccluding() || floor == Material.MAGMA_BLOCK || !chest.isEmpty()
                     || !chest.getRelative(BlockFace.DOWN).isEmpty() || !chest.getRelative(BlockFace.UP).isEmpty()
                     || !w.getWorldBorder().isInside(chest.getLocation()))
                 return false;
-            for (BlockFace face : new BlockFace[] {BlockFace.NORTH, BlockFace.SOUTH, BlockFace.WEST, BlockFace.EAST}) {
+            for (BlockFace face : SIDES) {
                 Block side = chest.getRelative(face);
                 if (side.getBlockData() instanceof Chest) return false;
             }
         }
         Block main = site.chest(w, 0);
-        for (BlockFace face : new BlockFace[] {BlockFace.WEST, BlockFace.NORTH, BlockFace.SOUTH}) {
+        for (BlockFace face : ACCESS) {
             Block side = main.getRelative(face);
             if (!side.isEmpty() || !w.getWorldBorder().isInside(side.getLocation())) return false;
         }

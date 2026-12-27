@@ -98,31 +98,76 @@ final class DeathGraveStore {
         y.set(key + ".items", Base64.getEncoder().encodeToString(bytes));
     }
     static List<DeathItems.Drop> readItems(ConfigurationSection y, String key) {
-        var items = ItemStack.deserializeItemsFromBytes(Base64.getDecoder().decode(required(y, key + ".items")));
-        var slots = y.getIntegerList(key + ".slots");
-        if (slots.size() != items.length) throw new IllegalArgumentException("Equipment slot count mismatch");
-        List<DeathItems.Drop> result = new ArrayList<>();
-        for (int i = 0; i < items.length; i++) result.add(new DeathItems.Drop(items[i], slots.get(i)));
+        var slots = y.getList(key + ".slots");
+        if (slots == null || !slots.stream().allMatch(Integer.class::isInstance))
+            throw invalid(key + ".slots");
+        byte[] bytes = Base64.getDecoder().decode(required(y, key + ".items"));
+        checkItemFrames(bytes, slots.size());
+        var items = ItemStack.deserializeItemsFromBytes(bytes);
+        if (slots.size() != items.length) throw invalid(key + ".slots");
+        List<DeathItems.Drop> result = new ArrayList<>(items.length);
+        for (int i = 0; i < items.length; i++) result.add(new DeathItems.Drop(items[i], (Integer) slots.get(i)));
         return List.copyOf(result);
     }
+
+    // Paper's v1 decoder allocates arrays from the stored lengths. Reject truncated or corrupt
+    // frames before that allocation. Paper still owns decoding of the item contents and other versions.
+    private static void checkItemFrames(byte[] bytes, int count) {
+        var input = ByteBuffer.wrap(bytes);
+        if (!input.hasRemaining()) throw invalid("packed items");
+        if (input.get() != 1) return;
+        if (input.remaining() < Integer.BYTES || input.getInt() != count) throw invalid("item count");
+        for (int i = 0; i < count; i++) {
+            if (input.remaining() < Integer.BYTES) throw invalid("item length");
+            int length = input.getInt();
+            if (length <= 0 || length > input.remaining()) throw invalid("item length");
+            input.position(input.position() + length);
+        }
+        if (input.hasRemaining()) throw invalid("trailing item data");
+    }
+    private static IllegalArgumentException invalid(String key) {
+        return new IllegalArgumentException("Missing or invalid death chest field: " + key);
+    }
     private static String required(ConfigurationSection y, String key) {
-        return Objects.requireNonNull(y.getString(key), key);
+        if (y.get(key) instanceof String value) return value;
+        throw invalid(key);
+    }
+    private static int integer(ConfigurationSection y, String key) {
+        if (y.get(key) instanceof Integer value) return value;
+        throw invalid(key);
+    }
+    private static long timestamp(ConfigurationSection y, String key) {
+        Object value = y.get(key);
+        if (value instanceof Long || value instanceof Integer) return ((Number) value).longValue();
+        throw invalid(key);
     }
     private static UUID uuid(ConfigurationSection y, String key) {
-        return UUID.fromString(required(y, key));
+        String value = required(y, key);
+        UUID id = UUID.fromString(value);
+        if (!id.toString().equalsIgnoreCase(value)) throw invalid(key);
+        return id;
     }
     private static DeathGrave read(ConfigurationSection y) {
-        if (y.getInt("version") != 1) throw new IllegalArgumentException("Unknown grave format");
-        var site = y.isConfigurationSection("site")
-                ? new DeathGrave.Site(uuid(y, "site.world"), y.getInt("site.x"), y.getInt("site.y"), y.getInt("site.z"),
-                          y.getInt("site.boxes"))
+        if (integer(y, "version") != 1) throw new IllegalArgumentException("Unknown grave format");
+        UUID id = uuid(y, "id"), owner = uuid(y, "owner");
+        long created = timestamp(y, "created"), expires = timestamp(y, "expires");
+        if (created < 0 || expires <= created) throw invalid("created / expires");
+        if (!(y.get("released") instanceof Boolean released)) throw invalid("released");
+        // Missing site means an inventory return. A damaged site must never silently become one.
+        var site = y.contains("site")
+                ? new DeathGrave.Site(uuid(y, "site.world"), integer(y, "site.x"), integer(y, "site.y"),
+                          integer(y, "site.z"), integer(y, "site.boxes"))
                 : null;
-        var delivery = y.isConfigurationSection("delivery")
+        if (released && (site == null || y.contains("delivery"))) throw invalid("released");
+        var delivery = y.contains("delivery")
                 ? new DeathGrave.Delivery(
                           uuid(y, "delivery.player"), uuid(y, "delivery.receipt"), readItems(y, "delivery.remaining"))
                 : null;
-        return new DeathGrave(uuid(y, "id"), uuid(y, "owner"), required(y, "name"), y.getLong("created"),
-                y.getLong("expires"), required(y, "date"), required(y, "cause"), required(y, "message"), site,
-                readItems(y, "loot"), delivery, y.getBoolean("released"));
+        var loot = readItems(y, "loot");
+        if (site != null && loot.size() > site.boxes() * 27) throw invalid("site.boxes");
+        if (delivery != null && (!owner.equals(delivery.player()) || delivery.remaining().size() > loot.size()))
+            throw invalid("delivery");
+        return new DeathGrave(id, owner, required(y, "name"), created, expires, required(y, "date"), required(y, "cause"),
+                required(y, "message"), site, loot, delivery, released);
     }
 }

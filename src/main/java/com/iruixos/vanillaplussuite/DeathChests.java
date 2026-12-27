@@ -35,6 +35,11 @@ final class DeathChests implements Listener {
     private final NamespacedKey emergency;
     private final Map<UUID, DeathGrave> graves = new LinkedHashMap<>();
     private final Map<Region, Set<UUID>> regions = new HashMap<>();
+    // Only loaded physical sites need the one-second reconciliation task.
+    private final Set<UUID> loadedSites = new HashSet<>();
+    // A chunk may already contain real loot before Paper has saved it. This is separate from the
+    // durable released flag so a crash before the chunk save can still replay the escrow.
+    private final Set<UUID> liveHandoffs = new HashSet<>();
     private final Map<PlayerDeathEvent, Capture> captures = new WeakHashMap<>();
     private DateTimeFormatter date;
     private BukkitTask task;
@@ -59,7 +64,8 @@ final class DeathChests implements Listener {
         task = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             // A /dh reload can clear temporary holograms without disabling the provider.
             boolean refreshDisplays = ++displayTicks % 30 == 0;
-            for (var g : List.copyOf(graves.values())) refresh(g, false, refreshDisplays);
+            if (loadedSites.isEmpty()) return;
+            for (var id : List.copyOf(loadedSites)) refresh(graves.get(id), false, refreshDisplays);
         }, 1L, 20L);
     }
     void reload() {
@@ -87,9 +93,14 @@ final class DeathChests implements Listener {
     private void index(DeathGrave g) {
         var old = graves.put(g.id(), g);
         if (old != null && old.site() != null && !old.site().equals(g.site())) unindex(old);
-        if (g.site() != null) regions.computeIfAbsent(Region.of(g.site()), k -> new HashSet<>()).add(g.id());
+        if (g.site() != null) {
+            regions.computeIfAbsent(Region.of(g.site()), k -> new HashSet<>()).add(g.id());
+            // At startup reload() immediately removes sites whose chunks have not loaded yet.
+            if (old == null || !g.site().equals(old.site())) loadedSites.add(g.id());
+        }
     }
     private void unindex(DeathGrave g) {
+        loadedSites.remove(g.id());
         var key = Region.of(g.site());
         var set = regions.get(key);
         if (set != null) {
@@ -104,6 +115,7 @@ final class DeathChests implements Listener {
     private void forget(DeathGrave g) throws IOException {
         store.delete(g.id());
         graves.remove(g.id());
+        liveHandoffs.remove(g.id());
         if (g.site() != null) unindex(g);
     }
     private static boolean owner(Player p, DeathGrave g) {
@@ -118,8 +130,14 @@ final class DeathChests implements Listener {
     private boolean handedOff(World world, DeathGrave g) {
         return g.released() || chunk(world, g).getPersistentDataContainer().has(receipt(g), PersistentDataType.BYTE);
     }
+    private boolean reserved(DeathGrave g, long now) {
+        return g.privateAt(now) && !liveHandoffs.contains(g.id());
+    }
+    boolean hasSites() {
+        return !regions.isEmpty();
+    }
     DeathGrave at(Block block) {
-        if (block == null) return null;
+        if (block == null || regions.isEmpty()) return null;
         int x = block.getX(), y = block.getY(), z = block.getZ();
         var ids = regions.get(new Region(block.getWorld().getUID(), x >> 4, z >> 4));
         if (ids != null)
@@ -131,23 +149,39 @@ final class DeathChests implements Listener {
     }
     /** The companion query never loads chunks, invokes another plugin, or changes the world. */
     boolean intersects(World world, BoundingBox box) {
-        for (DeathGrave g : graves.values()) {
-            if (g.site() != null && g.site().world().equals(world.getUID()) && g.privateAt(clock.millis())
-                    && g.site().bounds().overlaps(box))
-                return true;
+        if (regions.isEmpty()) return false;
+        UUID id = world.getUID();
+        long now = clock.millis();
+        int x0 = (int) Math.floor(box.getMinX()) >> 4, x1 = (int) Math.floor(Math.nextDown(box.getMaxX())) >> 4;
+        int z0 = (int) Math.floor(box.getMinZ()) >> 4, z1 = (int) Math.floor(Math.nextDown(box.getMaxZ())) >> 4;
+        // Use the existing chunk index for local edits. A world-sized query must stay bounded by grave count.
+        if ((long) (x1 - x0 + 1) * (z1 - z0 + 1) > regions.size()) {
+            for (var g : graves.values())
+                if (g.site() != null && g.site().world().equals(id) && reserved(g, now) && g.site().bounds().overlaps(box))
+                    return true;
+            return false;
         }
+        for (int x = x0; x <= x1; x++)
+            for (int z = z0; z <= z1; z++) {
+                var ids = regions.get(new Region(id, x, z));
+                if (ids == null) continue;
+                for (var graveId : ids) {
+                    var g = graves.get(graveId);
+                    if (reserved(g, now) && g.site().bounds().overlaps(box)) return true;
+                }
+            }
         return false;
     }
     boolean deathContainer(Block block) {
         if (block == null) return false;
         var grave = at(block);
-        return grave != null && block.getY() == grave.site().y() && block.getState(false) instanceof Chest
-                && markers.owned(block, grave);
+        return grave != null && block.getY() == grave.site().y() && block.getState(false) instanceof Chest chest
+                && markers.owned(chest, grave);
     }
     boolean protectedBlock(Block block) {
         DeathGrave g = at(block);
         if (g == null) return false;
-        if (g.privateAt(clock.millis())) return true;
+        if (reserved(g, clock.millis())) return true;
         if (handedOff(block.getWorld(), g)) return false;
         // Make the contents ordinary native loot before the first explosion, piston, break or hopper at the deadline.
         refresh(g, false, false);
@@ -165,8 +199,12 @@ final class DeathChests implements Listener {
         if (!enabled() || event.getKeepInventory() || event.getDrops().isEmpty()) return;
         Player p = event.getEntity();
         // Paper exposes kept items separately. A cooperating plugin can keep one of two identical pieces.
-        var drops =
-                event.getDrops().stream().filter(i -> event.getItemsToKeep().stream().noneMatch(k -> k == i)).toList();
+        var drops = event.getDrops();
+        if (!event.getItemsToKeep().isEmpty()) {
+            Set<ItemStack> retained = Collections.newSetFromMap(new IdentityHashMap<>());
+            retained.addAll(event.getItemsToKeep());
+            drops = drops.stream().filter(item -> !retained.contains(item)).toList();
+        }
         var items = DeathItems.capture(drops, p.getInventory());
         if (items.isEmpty()) return;
         var line = plugin.deathEpitaph(event);
@@ -262,9 +300,13 @@ final class DeathChests implements Listener {
     }
 
     private void refresh(DeathGrave g, boolean diskChunk, boolean display) {
-        if (graves.get(g.id()) != g || g.site() == null) return;
+        if (g == null || graves.get(g.id()) != g || g.site() == null) return;
         World w = Bukkit.getWorld(g.site().world());
-        if (!g.site().loaded(w)) return;
+        if (!g.site().loaded(w)) {
+            loadedSites.remove(g.id());
+            return;
+        }
+        loadedSites.add(g.id());
         try {
             if (g.delivery() != null) {
                 Player recipient = Bukkit.getPlayer(g.delivery().player());
@@ -272,7 +314,7 @@ final class DeathChests implements Listener {
                     g = settle(g, recipient);
                 else {
                     // At the public deadline a disconnected claimant's saved player data settles the same receipt.
-                    if (g.privateAt(clock.millis())) return;
+                    if (reserved(g, clock.millis())) return;
                     var offline = Bukkit.getOfflinePlayer(g.delivery().player());
                     boolean received = g.delivery().receipt().toString().equals(
                             offline.getPersistentDataContainer().get(receipt(g), PersistentDataType.STRING));
@@ -280,11 +322,13 @@ final class DeathChests implements Listener {
                 }
             }
             if (handedOff(w, g)) {
+                if (!g.released()) liveHandoffs.add(g.id());
                 // A receipt read from disk proves that vanilla saved both the item inventories and their receipt in
                 // this chunk.
                 if (diskChunk && !g.released()) {
                     g = g.change(g.site(), g.items(), null, true);
                     save(g);
+                    liveHandoffs.remove(g.id());
                 }
                 if (markers.inventories(w, g).stream().allMatch(Inventory::isEmpty)) {
                     finish(g);
@@ -296,7 +340,7 @@ final class DeathChests implements Listener {
             } else if (!markers.intact(w, g)) {
                 returnToOwner(w, g);
                 return;
-            } else if (!g.privateAt(clock.millis())) {
+            } else if (!reserved(g, clock.millis())) {
                 release(w, g);
                 if (graves.get(g.id()) != g) return;
             }
@@ -326,6 +370,7 @@ final class DeathChests implements Listener {
                 n++;
             }
             chunk(w, g).getPersistentDataContainer().set(receipt(g), PersistentDataType.BYTE, (byte) 1);
+            liveHandoffs.add(g.id());
         } catch (RuntimeException e) {
             for (int i = 0; i < boxes.size(); i++) boxes.get(i).setContents(before.get(i));
             throw e;
@@ -342,12 +387,17 @@ final class DeathChests implements Listener {
     }
     @EventHandler
     public void load(ChunkLoadEvent e) {
+        if (regions.isEmpty()) return;
         for (var id : Set.copyOf(regions.getOrDefault(Region.of(e.getChunk()), Set.of())))
             refresh(graves.get(id), true, true);
     }
     @EventHandler
     public void unload(ChunkUnloadEvent e) {
-        for (var id : regions.getOrDefault(Region.of(e.getChunk()), Set.of())) markers.hide(id);
+        if (regions.isEmpty()) return;
+        for (var id : regions.getOrDefault(Region.of(e.getChunk()), Set.of())) {
+            loadedSites.remove(id);
+            markers.hide(id);
+        }
     }
     @EventHandler
     public void providerStarted(org.bukkit.event.server.PluginEnableEvent e) {
@@ -377,13 +427,16 @@ final class DeathChests implements Listener {
                             : markers.owned(b.getY() == g.site().y() ? b : b.getRelative(BlockFace.UP), g);
         if (!ours) return;
         e.setCancelled(true);
-        if (e.getHand() != EquipmentSlot.HAND || e.getPlayer().getGameMode() == GameMode.SPECTATOR) return;
+        if (e.getHand() != EquipmentSlot.HAND || e.getPlayer().isDead()
+                || e.getPlayer().getGameMode() == GameMode.SPECTATOR) return;
         Player p = e.getPlayer();
         if (sign) {
             PluginMessages.send(p, g.name() + " · " + g.date() + " · " + g.cause() + "\n" + g.message());
             return;
         }
-        if (!owner(p, g) && g.privateAt(clock.millis())) {
+        // Never claim the original escrow after a public handoff, even if the clock moves backwards.
+        boolean privateClaim = reserved(g, clock.millis()) && !handedOff(b.getWorld(), g);
+        if (!owner(p, g) && privateClaim) {
             PluginMessages.send(p, "These belongings are reserved for " + g.name() + ".");
             return;
         }
@@ -392,7 +445,7 @@ final class DeathChests implements Listener {
             return;
         }
         try {
-            if (!g.privateAt(clock.millis())) {
+            if (!privateClaim) {
                 refresh(g, false, false);
                 g = graves.get(g.id());
                 if (g != null && g.site() != null && handedOff(b.getWorld(), g)) takePublic(p, g);
