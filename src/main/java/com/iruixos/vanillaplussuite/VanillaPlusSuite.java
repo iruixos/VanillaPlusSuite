@@ -49,6 +49,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
     private ArmoredElytras armoredElytras;
     private PersistentPassiveDrops persistentPassiveDrops;
     private MobSilencing mobSilencing;
+    private EndCityShulkers endCityShulkers;
     private StackableConsumables stackableConsumables;
     private WelcomeBook welcomeBook;
     private DeathMessagesConfig deathMessagesConfig;
@@ -98,6 +99,8 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         mobSilencing = new MobSilencing(this);
         getServer().getPluginManager().registerEvents(mobSilencing, this);
         mobSilencing.restart();
+        endCityShulkers = new EndCityShulkers(this);
+        endCityShulkers.restart();
         stackableConsumables = new StackableConsumables(this);
         getServer().getPluginManager().registerEvents(stackableConsumables, this);
         stackableConsumables.restart();
@@ -137,6 +140,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         if (armoredElytras != null) armoredElytras.stop();
         if (persistentPassiveDrops != null) persistentPassiveDrops.stop();
         if (mobSilencing != null) mobSilencing.stop();
+        if (endCityShulkers != null) endCityShulkers.stop();
         if (stackableConsumables != null) stackableConsumables.stop();
         if (welcomeBook != null) welcomeBook.stop();
     }
@@ -207,6 +211,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             armoredElytras.restart();
             persistentPassiveDrops.restart();
             mobSilencing.restart();
+            endCityShulkers.restart();
             stackableConsumables.restart();
             boolean bookReady = welcomeBook.reload();
             PluginMessages.send(sender, bookReady ? "VanillaPlusSuite configuration reloaded."

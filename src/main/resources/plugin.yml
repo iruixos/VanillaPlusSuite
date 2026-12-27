@@ -1,7 +1,7 @@
 name: VanillaPlusSuite
-version: 1.5.8
+version: 1.5.13
 main: com.iruixos.vanillaplussuite.VanillaPlusSuite
-api-version: '26.3'
+api-version: '26.4.1'
 softdepend: [WayBridge, Nexora, WorldGuard, LWC, MarkAndMantle, DecentHolograms]
 author: iruixos
 website: https://help.iruixos.com

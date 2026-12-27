@@ -1,8 +1,8 @@
-![VanillaPlusSuite Banner](assets/header.png)
+![VanillaPlusSuite Banner](assets/header2.png)
 
 # VanillaPlusSuite
 
-**1.5.8** · Paper 26.3 build 270 · Java 25
+**1.5.13** · Paper 26.4.1 build 88 beta · Java 25
 
 **Small quality-of-life improvements. Familiar vanilla survival.**
 
@@ -27,11 +27,12 @@ VanillaPlusSuite is a modular quality-of-life plugin for **Paper Minecraft serve
 | **AFK Detection** | Automatically marks inactive players AFK or lets them toggle it using `/afk`, with configurable escalating manual-command cooldowns, Tab-list/overhead nametags, and announcements. No gameplay immunity. |
 | **Armored Elytras** | Combine an Elytra and chestplate, keep their armor bonuses, then separate them; supports dropped-item or workstation GUI interactions. |
 | **Persistent Passive Animal Drops** | Extend the ground lifetime of naturally produced eggs, armadillo scutes, tamed-cat morning gifts, and panda slimeballs, with an optional indefinite setting. |
+| **End City Shulker Respawning** | Lets shulkers return to generated End Cities when Survival or Adventure players visit, including cities cleared before the module was enabled. Off by default. |
 | **Unusual Block Breakage** | Recover budding amethyst in Survival using a Silk Touch pickaxe. |
 | **Mob Silencing** | Silence or unsilence mobs using specially named Name Tags, with a floating `[SILENCED]` indicator that preserves their real nametags. |
 | **Stackable Consumables** | Stack stews and soups, water, lava, milk and powder snow buckets, cake, boats and minecarts; default 16-item stacks, with appropriate bowl and bucket returns. |
 | **Welcome Book** *(experimental)* | Gives new and existing players an Epic, clickable YAML-managed handbook with backfill, administrator replacements and protected dropped copies. |
-| **Plugin List** | Groups installed in-house plugins, including Mark & Mantle, under **iruixos Plugins** for `/plugins` and `/pl`. Uses light purple in-game and plain text in the server console. |
+| **Plugin List** | Groups installed in-house plugins, including Mark & Mantle and Superintendent, under **iruixos Plugins** for `/plugins` and `/pl`. Uses light purple in-game and plain text in the server console. |
 
 The custom plugin list is always active and uses the existing `bukkit.command.plugins` permission. Use `/bukkit:plugins` for Paper's original list.
 
@@ -178,7 +179,7 @@ The base `/vps reload` command still requires `vanillaplussuite.admin` and also 
 
 ## Requirements
 
-- **Server:** Paper 26.3 (source targets Paper API `26.3.build.270-stable`).
+- **Server:** Paper 26.4.1. The JAR targets Paper API `26.4.1.build.88-beta`.
 - **Java:** 25 (the Maven project compiles with `--release 25`).
 - **Build from source:** Maven, run `mvn clean package`.
 - **Runtime dependencies:** None declared; LuckPerms is optional for permissions management.
@@ -374,6 +375,28 @@ persistent-passive-drops:
 ```
 
 The animal drop event identifies the producer. Finite stacks merge using the earlier expiry. Indefinite stacks merge only with other indefinite stacks. A finite lifetime is recommended on busy survival servers.
+
+### End City shulker respawning
+
+Respawning is off by default. To enable it, set `enabled: true` in `plugins/VanillaPlusSuite/config.yml` and run `/vps reload`. The numeric settings are optional.
+
+```yaml
+end-city-shulker-respawning:
+  enabled: true
+  max-spawns-per-city: 4
+  max-shulkers-per-chunk: 8
+  minimum-spacing-blocks: 4
+```
+
+Every 6,000 server ticks (five minutes at 20 TPS), the plugin checks generated End Cities where a living Survival or Adventure player occupies a city chunk. Previously cleared cities qualify. Each city gets up to `max-spawns-per-city` attempts per check (1–32), shared by all visitors. A spawn cancelled by another plugin counts as an attempt.
+
+Before a respawn, VanillaPlusSuite counts every living shulker in the destination chunk, at every height and regardless of its origin. A chunk with at least `max-shulkers-per-chunk` shulkers (default 8, minimum 1) is skipped until its population falls below the cap. Other eligible chunks in that city can still gain shulkers. For example, a chunk with seven shulkers has room for one more at the default cap.
+
+This limit applies only to respawns initiated by VanillaPlusSuite. Vanilla generates shulkers normally in newly discovered End Cities, even when that puts a chunk above the configured cap.
+
+The default spacing allows shulkers four or more blocks apart, including directly above one another and across chunk boundaries. `minimum-spacing-blocks` accepts 0–16 blocks. Set it to 0 to turn off the distance check.
+
+The End world must allow monster spawning. Each spot must be inside a loaded city piece and the world border, 16–96 blocks from the nearest eligible player. A purpur block, purpur pillar or end stone bricks must support two clear blocks of air so the shell can open.
 
 ### Unusual block breakage
 

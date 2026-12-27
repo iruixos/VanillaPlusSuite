@@ -226,6 +226,20 @@ persistent-passive-drops:
   indefinite: false
 
 # -----------------------------------------------------------------------------
+# End City Shulker Respawning
+# Every 6,000 ticks, check generated End Cities visited by Survival or Adventure players.
+# -----------------------------------------------------------------------------
+end-city-shulker-respawning:
+  enabled: false
+  # Attempts per city per check, shared by all visitors. Range 1–32.
+  max-spawns-per-city: 4
+  # Skip respawns when the destination chunk has this many living shulkers across all floors. Minimum 1.
+  max-shulkers-per-chunk: 8
+  # Minimum distance from other living shulkers in any direction. Range 0–16 blocks.
+  # Set to 0 to allow any spacing. The shulker still needs room to open its shell.
+  minimum-spacing-blocks: 4
+
+# -----------------------------------------------------------------------------
 # Unusual Block Breakage
 # Allows Silk Touch pickaxes to recover normally unobtainable blocks.
 # Protection plugins and Adventure/Creative rules are respected.
