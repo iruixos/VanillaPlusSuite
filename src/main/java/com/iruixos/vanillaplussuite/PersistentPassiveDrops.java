@@ -85,7 +85,7 @@ final class PersistentPassiveDrops implements Listener {
                 ? -1L : System.currentTimeMillis() + seconds * 1000L;
         item.getPersistentDataContainer().set(expiryKey, PersistentDataType.LONG, expiry);
         item.setUnlimitedLifetime(true);
-        tracked.put(item.getUniqueId(), item);
+        if (expiry >= 0) tracked.put(item.getUniqueId(), item);
     }
 
     @EventHandler public void onLoad(EntitiesLoadEvent event) {
@@ -94,7 +94,7 @@ final class PersistentPassiveDrops implements Listener {
     }
 
     @EventHandler public void onUnload(EntitiesUnloadEvent event) {
-        for (Entity entity : event.getEntities()) tracked.remove(entity.getUniqueId());
+        if (!tracked.isEmpty()) for (Entity entity : event.getEntities()) tracked.remove(entity.getUniqueId());
     }
 
     private void reconcile(Entity entity, boolean enabled) {
@@ -109,7 +109,7 @@ final class PersistentPassiveDrops implements Listener {
             item.remove();
         } else {
             item.setUnlimitedLifetime(true);
-            tracked.put(item.getUniqueId(), item);
+            if (expiry >= 0) tracked.put(item.getUniqueId(), item);
         }
     }
 

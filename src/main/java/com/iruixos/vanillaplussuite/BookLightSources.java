@@ -30,7 +30,7 @@ import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 
-import java.util.ArrayDeque;
+import java.util.LinkedHashSet;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -56,8 +56,7 @@ final class BookLightSources implements Listener {
     private final VanillaPlusSuite plugin;
     private final WelcomeBook book;
     private final Map<Key, Contents> cached = new HashMap<>();
-    private final ArrayDeque<Key> queue = new ArrayDeque<>();
-    private final Set<Key> queued = new HashSet<>();
+    private final LinkedHashSet<Key> queue = new LinkedHashSet<>();
     private final Set<UUID> entities = new HashSet<>();
     private final Set<Key> changed = new HashSet<>();
     private boolean enabled;
@@ -68,7 +67,8 @@ final class BookLightSources implements Listener {
     void configure(boolean enabled) {
         this.enabled = enabled;
         chunksPerUpdate = Math.clamp(plugin.getConfig().getInt(PREFIX+"chunk-scan-budget",3),1,16);
-        cached.clear(); queued.clear(); queue.clear(); entities.clear(); changed.clear();
+        cached.clear(); queue.clear(); entities.clear(); changed.clear();
+        inspected = 0;
         held = option("held"); dropped = option("dropped"); frames = option("item-frames");
         displays = option("item-displays"); shelves = option("shelves"); lecterns = option("lecterns");
     }
@@ -90,15 +90,16 @@ final class BookLightSources implements Listener {
                         viewers.computeIfAbsent(new Key(loc.getWorld().getUID(),cx,cz),k->new ArrayList<>()).add(loc);
         }
         cached.keySet().retainAll(viewers.keySet());
+        // A teleport can invalidate the entire pending scan before its next batch.
+        queue.retainAll(viewers.keySet());
         long now = System.nanoTime();
         for (Key key : viewers.keySet()) {
             Contents entry = cached.get(key);
-            if ((entry == null || changed.contains(key) || now-entry.checked >= REFRESH_NANOS) && queued.add(key)) queue.add(key);
+            if (entry == null || changed.contains(key) || now-entry.checked >= REFRESH_NANOS) queue.add(key);
         }
         changed.clear();
         while (!queue.isEmpty() && inspected < chunksPerUpdate) {
-            Key key = queue.remove(); queued.remove(key);
-            if (!viewers.containsKey(key)) continue;
+            Key key = queue.removeFirst();
             World w = Bukkit.getWorld(key.world());
             if (w == null || !w.isChunkLoaded(key.x(),key.z())) continue;
             Chunk c = w.getChunkAt(key.x(),key.z());
@@ -142,7 +143,7 @@ final class BookLightSources implements Listener {
     private void track(Entity e) { if (enabled && matches(e)) entities.add(e.getUniqueId()); }
     private void change(Block b) { if (enabled && b!=null && isHolder(b.getType())) changed.add(Key.at(b.getLocation())); }
     private void change(Inventory inventory) {
-        if (!enabled || !(inventory.getHolder(false) instanceof org.bukkit.block.BlockState state)) return;
+        if (!enabled || !(shelves || lecterns) || !(inventory.getHolder(false) instanceof org.bukkit.block.BlockState state)) return;
         if (isHolder(state.getType())) changed.add(Key.at(state.getLocation()));
     }
     @EventHandler public void entitiesLoaded(EntitiesLoadEvent e) {
@@ -161,6 +162,11 @@ final class BookLightSources implements Listener {
         change(e.getSource()); change(e.getDestination());
     }
     @EventHandler public void unload(ChunkUnloadEvent e) {
-        Chunk c = e.getChunk(); cached.remove(new Key(c.getWorld().getUID(),c.getX(),c.getZ()));
+        if (!enabled) return;
+        Chunk c = e.getChunk();
+        Key key = new Key(c.getWorld().getUID(), c.getX(), c.getZ());
+        cached.remove(key);
+        queue.remove(key);
+        changed.remove(key);
     }
 }

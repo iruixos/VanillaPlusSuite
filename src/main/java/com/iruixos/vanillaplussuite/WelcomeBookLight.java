@@ -50,12 +50,19 @@ final class WelcomeBookLight implements Listener {
     });
     private final Map<Cell,Integer> tracked = new HashMap<>();
     private final Set<Cell> owned = new HashSet<>();
-    private final Set<Cell> recovery = new HashSet<>();
+    private final Map<ChunkRef, Set<Cell>> recovery = new HashMap<>();
     private Map<Cell,Integer> durable = Map.of(), writing = Map.of();
     private Set<Cell> desiredNow = Set.of();
     private volatile boolean stopping;
     private CompletableFuture<Void> outstanding;
-    private record ChunkRef(java.util.UUID world,int x,int z) {}
+    private record ChunkRef(java.util.UUID world, int x, int z) {
+        static ChunkRef of(Chunk chunk) {
+            return new ChunkRef(chunk.getWorld().getUID(), chunk.getX(), chunk.getZ());
+        }
+        static ChunkRef of(Cell cell) {
+            return new ChunkRef(cell.world(), cell.x() >> 4, cell.z() >> 4);
+        }
+    }
     private final ArrayDeque<ChunkRef> startupSweep = new ArrayDeque<>();
     private boolean healthy, enabled, portalWarning;
     private int level, limit, radius;
@@ -90,7 +97,7 @@ final class WelcomeBookLight implements Listener {
             try {
                 durable = journal.read();
                 tracked.clear(); tracked.putAll(durable);
-                recovery.clear(); recovery.addAll(durable.keySet()); owned.clear(); healthy = true;
+                recovery.clear(); durable.keySet().forEach(this::defer); owned.clear(); healthy = true;
             } catch (IOException error) { failed(error); return; }
         }
         // An unloaded chunk can still own a light. Its chunk marker travels with the block save.
@@ -99,7 +106,7 @@ final class WelcomeBookLight implements Listener {
         sources.configure(enabled);
         startupSweep.clear();
         for (World world : Bukkit.getWorlds()) for (Chunk chunk : world.getLoadedChunks())
-            startupSweep.add(new ChunkRef(world.getUID(),chunk.getX(),chunk.getZ()));
+            startupSweep.add(ChunkRef.of(chunk));
         long interval = Math.clamp(plugin.getConfig().getLong(CONFIG+"update-interval-ticks",4),2,40);
         task = Bukkit.getScheduler().runTaskTimer(plugin,this::tick,1,interval);
     }
@@ -119,7 +126,7 @@ final class WelcomeBookLight implements Listener {
     }
 
     String status() { return (healthy ? (enabled ? "enabled" : "disabled") : "suspended (journal error)")
-            + ", active " + owned.size() + ", pending recovery " + recovery.size()
+            + ", active " + owned.size() + ", pending recovery " + recovery.values().stream().mapToInt(Set::size).sum()
             + ", committed writes " + saves + ", " + sources.status(); }
 
     private void tick() {
@@ -128,6 +135,10 @@ final class WelcomeBookLight implements Listener {
         for (int i=0; i<8 && !startupSweep.isEmpty(); i++) {
             ChunkRef ref=startupSweep.remove(); World w=Bukkit.getWorld(ref.world());
             if (w!=null && w.isChunkLoaded(ref.x(),ref.z())) recoverChunk(w.getChunkAt(ref.x(),ref.z()));
+        }
+        if (!enabled && desiredNow.isEmpty()) {
+            submit();
+            return;
         }
         Set<Cell> desired = new LinkedHashSet<>();
         if (enabled) sources.collect(radius,loc -> {
@@ -139,11 +150,12 @@ final class WelcomeBookLight implements Listener {
                 if (available(above)) desired.add(above);
             }
         });
-        for (Cell cell : List.copyOf(tracked.keySet())) {
-            if (recovery.contains(cell)) continue; // deferred until that chunk is loaded
-            if (!desired.contains(cell) || tracked.get(cell) != level) retire(cell);
-        }
-        for (Cell cell : desired) if (!recovery.contains(cell)) tracked.putIfAbsent(cell,level);
+        // Deferred recovery belongs to chunk load. Only the previous bounded set of active or
+        // pending sources can need retiring on a normal tick.
+        for (Cell cell : desiredNow)
+            if (!pending(cell) && (!desired.contains(cell) || !Integer.valueOf(level).equals(tracked.get(cell))))
+                retire(cell);
+        for (Cell cell : desired) if (!pending(cell)) tracked.putIfAbsent(cell,level);
         desiredNow=desired;
         applyReady();
         submit();
@@ -152,7 +164,7 @@ final class WelcomeBookLight implements Listener {
     private void applyReady() {
         if (!healthy || !enabled || stopping) return;
         for (Cell cell : desiredNow) {
-            if (recovery.contains(cell) || !Integer.valueOf(level).equals(tracked.get(cell))) continue;
+            if (pending(cell) || !Integer.valueOf(level).equals(tracked.get(cell))) continue;
             if (owned.contains(cell) || !Integer.valueOf(level).equals(durable.get(cell))
                     || (outstanding!=null && !Integer.valueOf(level).equals(writing.get(cell)))) continue;
             Block b = block(cell);
@@ -166,7 +178,7 @@ final class WelcomeBookLight implements Listener {
     }
 
     private boolean available(Cell cell) {
-        if (recovery.contains(cell)) return false;
+        if (pending(cell)) return false;
         Block b = block(cell);
         if (b == null || excluded(b)) return false;
         if (owned.contains(cell)) return matches(b,level);
@@ -239,12 +251,24 @@ final class WelcomeBookLight implements Listener {
     private static boolean matches(Block b, int level) {
         return b.getType()==Material.LIGHT && b.getBlockData() instanceof Light light && !light.isWaterlogged() && light.getLevel()==level;
     }
+    private void defer(Cell cell) {
+        recovery.computeIfAbsent(ChunkRef.of(cell), ignored -> new HashSet<>()).add(cell);
+    }
+    private boolean pending(Cell cell) {
+        return !recovery.isEmpty() && recovery.getOrDefault(ChunkRef.of(cell), Set.of()).contains(cell);
+    }
+    private void resolved(Cell cell) {
+        if (recovery.isEmpty()) return;
+        var key = ChunkRef.of(cell);
+        var cells = recovery.get(key);
+        if (cells != null && cells.remove(cell) && cells.isEmpty()) recovery.remove(key);
+    }
     private void retire(Cell cell) {
         Integer expected = tracked.get(cell);
         if (expected == null) return;
         Block b = block(cell);
         if (b == null) {
-            if (owned.remove(cell) || recovery.contains(cell)) recovery.add(cell);
+            if (owned.remove(cell) || pending(cell)) defer(cell);
             else tracked.remove(cell); // pending intent whose block was never written
             return;
         }
@@ -254,12 +278,12 @@ final class WelcomeBookLight implements Listener {
         boolean legacy = expected==BookLightJournal.LEGACY_LEVEL;
         if ((legacy || expected.equals(marked)) && matches(b,legacy ? level : expected)) b.setType(Material.AIR,false);
         if (marked!=null) mark(b,0);
-        tracked.remove(cell); owned.remove(cell); recovery.remove(cell);
+        tracked.remove(cell); owned.remove(cell); resolved(cell);
     }
     private void relinquish(Block b) {
         Cell cell=at(b.getLocation());
         if (!healthy || !tracked.containsKey(cell)) return;
-        mark(b,0); tracked.remove(cell); owned.remove(cell); recovery.remove(cell);
+        mark(b,0); tracked.remove(cell); owned.remove(cell); resolved(cell);
     }
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true) public void place(BlockPlaceEvent e) { relinquish(e.getBlockPlaced()); }
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true) public void breakBlock(BlockBreakEvent e) { relinquish(e.getBlock()); }
@@ -270,7 +294,7 @@ final class WelcomeBookLight implements Listener {
     }
     @EventHandler public void unload(ChunkUnloadEvent e) {
         Chunk c=e.getChunk();
-        for (Cell cell : List.copyOf(owned)) if (inside(cell,c)) { owned.remove(cell); recovery.add(cell); }
+        for (Cell cell : List.copyOf(owned)) if (inside(cell,c)) { owned.remove(cell); defer(cell); }
     }
     private static boolean inside(Cell p,Chunk c) {
         return p.world().equals(c.getWorld().getUID()) && (p.x()>>4)==c.getX() && (p.z()>>4)==c.getZ();
@@ -289,10 +313,11 @@ final class WelcomeBookLight implements Listener {
                 if (x<0 || x>15 || z<0 || z>15 || y<chunk.getWorld().getMinHeight() || y>=chunk.getWorld().getMaxHeight()
                         || saved==null || saved<1 || saved>15) continue;
                 Cell cell=new Cell(chunk.getWorld().getUID(),(chunk.getX()<<4)+x,y,(chunk.getZ()<<4)+z);
-                if (!owned.contains(cell)) { tracked.put(cell,saved); recovery.add(cell); }
+                if (!owned.contains(cell)) { tracked.put(cell,saved); defer(cell); }
             } catch (NumberFormatException ignored) { }
         }
-        for (Cell p : List.copyOf(recovery)) if (inside(p,chunk)) retire(p);
+        var pending = recovery.get(ChunkRef.of(chunk));
+        if (pending != null) for (Cell cell : List.copyOf(pending)) retire(cell);
     }
     private void submit() {
         if (!healthy || outstanding!=null || tracked.equals(durable)) return;
