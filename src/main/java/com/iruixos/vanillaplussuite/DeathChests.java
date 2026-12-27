@@ -6,6 +6,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import org.bukkit.*;
 import org.bukkit.block.*;
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.*;
@@ -34,6 +35,8 @@ final class DeathChests implements Listener {
     private final DeathMarkers markers;
     private final NamespacedKey emergency;
     private final Map<UUID, DeathGrave> graves = new LinkedHashMap<>();
+    // Delivery receipts are issued only to the owner. Keep their recovery order stable across updates.
+    private final Map<UUID, Set<UUID>> byOwner = new HashMap<>();
     private final Map<Region, Set<UUID>> regions = new HashMap<>();
     // Only loaded physical sites need the one-second reconciliation task.
     private final Set<UUID> loadedSites = new HashSet<>();
@@ -92,6 +95,7 @@ final class DeathChests implements Listener {
 
     private void index(DeathGrave g) {
         var old = graves.put(g.id(), g);
+        if (old == null) byOwner.computeIfAbsent(g.owner(), k -> new LinkedHashSet<>()).add(g.id());
         if (old != null && old.site() != null && !old.site().equals(g.site())) unindex(old);
         if (g.site() != null) {
             regions.computeIfAbsent(Region.of(g.site()), k -> new HashSet<>()).add(g.id());
@@ -115,6 +119,9 @@ final class DeathChests implements Listener {
     private void forget(DeathGrave g) throws IOException {
         store.delete(g.id());
         graves.remove(g.id());
+        var owned = byOwner.get(g.owner());
+        owned.remove(g.id());
+        if (owned.isEmpty()) byOwner.remove(g.owner());
         liveHandoffs.remove(g.id());
         if (g.site() != null) unindex(g);
     }
@@ -260,7 +267,7 @@ final class DeathChests implements Listener {
             return false;
         }
     }
-    private List<DeathItems.Drop> readEmergency(String value) throws Exception {
+    private List<DeathItems.Drop> readEmergency(String value) throws InvalidConfigurationException {
         if (value == null) return List.of();
         var y = new YamlConfiguration();
         y.loadFromString(value);
@@ -444,13 +451,15 @@ final class DeathChests implements Listener {
             PluginMessages.send(p, "You do not have access to this container here.");
             return;
         }
+        // A protection listener can synchronously change the record while checking access.
+        if (graves.get(g.id()) != g || !p.getWorld().getUID().equals(g.site().world())) return;
         try {
             if (!privateClaim) {
                 refresh(g, false, false);
                 g = graves.get(g.id());
                 if (g != null && g.site() != null && handedOff(b.getWorld(), g)) takePublic(p, g);
             } else if (g.delivery() == null || p.getUniqueId().equals(g.delivery().player()))
-                claim(p, g, true);
+                claim(p, g);
         } catch (IOException | RuntimeException ex) {
             error("Claiming death chest", ex);
         }
@@ -473,7 +482,7 @@ final class DeathChests implements Listener {
         save(settled);
         return settled;
     }
-    private void claim(Player p, DeathGrave g, boolean notify) throws IOException {
+    private void claim(Player p, DeathGrave g) throws IOException {
         g = settle(g, p);
         if (g.items().isEmpty()) {
             finish(g);
@@ -481,10 +490,9 @@ final class DeathChests implements Listener {
         }
         var transfer = DeathItems.plan(p.getInventory(), g.items(), owner(p, g));
         if (transfer.moved() == 0) {
-            if (notify)
-                PluginMessages.send(p,
-                        g.site() == null ? "Make room and use /vps recover for your saved items."
-                                         : "Your inventory is full. Make room and right-click the death chest again.");
+            PluginMessages.send(p, g.site() == null
+                    ? "Make room and use /vps recover for your saved items."
+                    : "Your inventory is full. Make room and right-click the death chest again.");
             return;
         }
         var delivery = new DeathGrave.Delivery(p.getUniqueId(), UUID.randomUUID(), transfer.remaining());
@@ -569,55 +577,65 @@ final class DeathChests implements Listener {
     public void respawn(PlayerRespawnEvent e) {
         soon(e.getPlayer());
     }
+    private boolean recoverEmergency(Player p) throws InvalidConfigurationException {
+        var playerData = p.getPersistentDataContainer();
+        String extra = playerData.get(emergency, PersistentDataType.STRING);
+        if (extra == null) return false;
+        var plan = DeathItems.plan(p.getInventory(), readEmergency(extra), true);
+        if (plan.moved() > 0) {
+            var old = p.getInventory().getContents();
+            try {
+                p.getInventory().setContents(plan.contents());
+                writeEmergency(p, plan.remaining());
+            } catch (RuntimeException failure) {
+                p.getInventory().setContents(old);
+                playerData.set(emergency, PersistentDataType.STRING, extra);
+                throw failure;
+            }
+            p.saveData();
+        }
+        PluginMessages.send(p, plan.remaining().isEmpty()
+                ? "Recovered your saved death items." : "Make room and use /vps recover for the rest.");
+        return true;
+    }
+
     void recover(Player p, boolean command) {
         if (p.isDead()) return;
-        boolean found = false;
+        boolean found = false, failed = false;
         try {
-            var playerData = p.getPersistentDataContainer();
-            String extra = playerData.get(emergency, PersistentDataType.STRING);
-            if (extra != null) {
-                found = true;
-                var plan = DeathItems.plan(p.getInventory(), readEmergency(extra), true);
-                var old = p.getInventory().getContents();
-                try {
-                    p.getInventory().setContents(plan.contents());
-                    writeEmergency(p, plan.remaining());
-                } catch (RuntimeException failure) {
-                    p.getInventory().setContents(old);
-                    playerData.set(emergency, PersistentDataType.STRING, extra);
-                    throw failure;
-                }
-                p.saveData();
-                PluginMessages.send(p,
-                        plan.remaining().isEmpty() ? "Recovered your saved death items."
-                                                   : "Make room and use /vps recover for the rest.");
-            }
-            for (var g : List.copyOf(graves.values())) {
-                if (g.delivery() != null && p.getUniqueId().equals(g.delivery().player())) {
+            found = recoverEmergency(p);
+        } catch (InvalidConfigurationException | RuntimeException e) {
+            failed = true;
+            error("Recovering emergency death items for " + p.getName(), e);
+        }
+        // Settling or claiming can remove a grave. Snapshot just this owner's IDs, then read each live record.
+        for (var id : List.copyOf(byOwner.getOrDefault(p.getUniqueId(), Set.of()))) {
+            var g = graves.get(id);
+            if (g == null || !owner(p, g)) continue;
+            try {
+                if (g.delivery() != null) {
                     g = settle(g, p);
                     if (g.items().isEmpty()) {
                         finish(g);
                         continue;
                     }
                 }
-                if (!owner(p, g)) continue;
-                if (g.site() != null) {
-                    if (command) {
-                        var s = g.site();
-                        var world = Bukkit.getWorld(s.world());
-                        PluginMessages.send(p,
-                                "Death chest in " + (world == null ? s.world() : world.getName()) + " at " + s.x()
-                                        + ", " + s.y() + ", " + s.z() + ".");
-                        found = true;
-                    }
-                    continue;
-                }
                 found = true;
-                claim(p, g, true);
+                var site = g.site();
+                if (site == null) {
+                    claim(p, g);
+                } else if (command) {
+                    var world = Bukkit.getWorld(site.world());
+                    PluginMessages.send(p, "Death chest in " + (world == null ? site.world() : world.getName())
+                            + " at " + site.x() + ", " + site.y() + ", " + site.z() + ".");
+                }
+            } catch (IOException | RuntimeException e) {
+                failed = true;
+                error("Recovering death chest " + id + " for " + p.getName(), e);
             }
-            if (command && !found) PluginMessages.send(p, "You have no death items awaiting an inventory return.");
-        } catch (Exception e) {
-            error("Recovering death items for " + p.getName(), e);
         }
+        if (!command) return;
+        if (failed) PluginMessages.send(p, "Some death items could not be recovered. Ask an admin to check the log.");
+        else if (!found) PluginMessages.send(p, "You have no death items awaiting an inventory return.");
     }
 }

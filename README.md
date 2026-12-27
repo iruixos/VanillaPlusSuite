@@ -79,9 +79,9 @@ death-chests:
 - Set `fallback` to `vanilla-drops` to leave the normal item drops when no safe site is available.
 - The existing timestamp format shows hours and seconds in server time. Use `dd/MM/yy HH:mm` for hours and minutes. Apply changes with `/vps reload`.
 
-Placement checks existing grave reservations, Mark & Mantle sites, WayBridge registrations, Nexora gates, WorldGuard regions and LWC locks. A provider that cannot confirm a safe site prevents placement. WorldGuard and LWC can also restrict collection. Recover outstanding graves from any previous death chest plugin and turn it off before using this module.
+Placement checks existing grave reservations, Mark & Mantle sites, WayBridge registrations, Nexora gates, WorldGuard regions and LWC locks. A provider that cannot confirm a safe site prevents placement. Claims check WorldGuard and LWC access to every chest, even when you click the glowstone. If one chest is locked or the LWC database is unavailable, wait for access to be restored before trying again. Recover outstanding graves from any previous death chest plugin and turn it off before using this module.
 
-**Keep the world, player data and entire plugin directory in the same backup.** Private items are saved in `plugins/VanillaPlusSuite/death-chests/`. The visible chest is empty until public release. A malformed record is reported by filename and left untouched. Stop Paper before investigating it. Preserve the affected file and use a matching backup for recovery. Restoring an old grave file alone can reintroduce items that have already been claimed.
+**Keep the world, player data and entire plugin directory in the same backup.** Private items are saved in `plugins/VanillaPlusSuite/death-chests/`. The visible chest is empty until public release. A malformed grave file is reported by filename and left untouched. If the emergency return in a player’s data is damaged, the other valid returns still run. Ask an administrator to review the log if the command reports an incomplete recovery. Stop Paper before investigating it. Preserve the affected file and use a matching backup for recovery. Restoring an old grave file alone can reintroduce items that have already been claimed.
 
 ### Sign editing and WayBridge compatibility
 

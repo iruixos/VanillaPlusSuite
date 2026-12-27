@@ -11,7 +11,8 @@ Stop Paper. Back up the worlds, player data and complete VanillaPlusSuite direct
 - A chest that has gone public stays public after a clock correction. Claims use the actual items left in the chests, including overflow, so previously collected items stay collected.
 - The owner still has 72 real hours. Right-click the chest or its glowstone to recover what fits. `/vps recover` lists chest locations and retries inventory returns. Disabling new graves leaves earlier recoveries available.
 - The loader reports incomplete records, malformed item data and invalid chest locations by filename. It preserves the original file. Investigate the logged file before attempting recovery. Restore world, player and plugin data from the same backup.
-- Periodic checks focus on loaded sites. Local protection checks use the chunk index, and idle hopper checks skip inventory inspection when there are no sites.
+- A new WorldGuard denial takes effect even if the same grave was accessible earlier in the tick. A lock on any overflow chest or unavailable LWC storage pauses the whole claim.
+- A damaged emergency return leaves other valid claims available. Joins, respawns and commands check the player’s own records. Periodic checks focus on loaded sites and idle hopper checks skip inventory inspection when there are no sites.
 
 ## Equipment and survival
 

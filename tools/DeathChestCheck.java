@@ -600,6 +600,37 @@ public class DeathChestCheck {
                 "hologram removed on final claim or restart");
         when(providers.getPlugin("DecentHolograms")).thenReturn(null);
     }
+    void independentReturns() throws Exception {
+        var one = player("North");
+        var two = player("South");
+        loaded = false;
+        try {
+            die(one, List.of(ItemStack.of(Material.RAW_IRON, 9)));
+            die(two, List.of(ItemStack.of(Material.COPPER_INGOT, 7)));
+            die(one, List.of(ItemStack.of(Material.RAW_GOLD, 4)));
+            var key = new NamespacedKey(plugin, "death_return");
+            var data = one.getPersistentDataContainer();
+            data.set(key, PersistentDataType.STRING, "invalid: true");
+            boot();
+            graves.recover(one, true);
+            require(one.getInventory().contains(Material.RAW_IRON, 9)
+                            && one.getInventory().contains(Material.RAW_GOLD, 4)
+                            && !one.getInventory().contains(Material.COPPER_INGOT) && two.getInventory().isEmpty(),
+                    "one damaged player record cannot block other returns or cross owners");
+            require("invalid: true".equals(data.get(key, PersistentDataType.STRING)), "invalid record preserved");
+            data.remove(key);
+            boot();
+            graves.recover(one, false);
+            graves.recover(two, true);
+            require(!one.getInventory().contains(Material.RAW_IRON, 10)
+                            && !one.getInventory().contains(Material.RAW_GOLD, 5)
+                            && two.getInventory().contains(Material.COPPER_INGOT, 7),
+                    "restart and retry do not mix or repeat deliveries");
+        } finally {
+            loaded = true;
+        }
+    }
+
     void emergencyPlayerData() throws Exception {
         Path journal = directory.resolve("death-chests"), backup = directory.resolve("saved-journal");
         Files.move(journal, backup);
@@ -673,6 +704,8 @@ public class DeathChestCheck {
             out.println("PASS post-release clock rollback, large-area reservations, late cancellation and retention");
             check.hologramAndDeliveryReplay();
             out.println("PASS optional hologram create/remove/fallback, interrupted save and idempotent delivery");
+            check.independentReturns();
+            out.println("PASS independent owners and returns despite corrupt emergency data, restart and retry");
             check.emergencyPlayerData();
             out.println("PASS player-data recovery when the grave journal cannot be written");
         } catch (Throwable failure) {
