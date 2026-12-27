@@ -75,7 +75,7 @@ death-chests:
   timestamp: 'dd/MM/yy HH:ss'
 ```
 
-- Set `display` to `hologram` to use [DecentHolograms](https://github.com/DecentSoftware-eu/DecentHolograms). Signs appear if the provider is unavailable.
+- Set `display` to `hologram` to use [DecentHolograms](https://github.com/DecentSoftware-eu/DecentHolograms). If the provider is missing or disabled, the suite logs a warning and displays signs. Both [DecentHolograms 2.10.2](https://github.com/DecentSoftware-eu/DecentHolograms/releases/tag/2.10.2) and [development build f7823d6](https://github.com/DecentSoftware-eu/DecentHolograms/actions/runs/49795933430) disabled themselves on Paper 26.4.1 build 88 in testing. Use the default signs until your provider supports this server version.
 - Set `fallback` to `vanilla-drops` to leave the normal item drops when no safe site is available.
 - The existing timestamp format shows hours and seconds in server time. Use `dd/MM/yy HH:mm` for hours and minutes. Apply changes with `/vps reload`.
 

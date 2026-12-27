@@ -14,10 +14,21 @@ final class DeathMarkers {
     private final VanillaPlusSuite plugin;
     private final NamespacedKey marker;
     private final Set<UUID> holograms = new HashSet<>();
+    private boolean hologramDisplay;
+    private boolean fallbackReported;
     private boolean warned;
     DeathMarkers(VanillaPlusSuite plugin) {
         this.plugin = plugin;
         marker = new NamespacedKey(plugin, "death_chest_id");
+    }
+
+    void reload(boolean active) {
+        hologramDisplay = "hologram".equalsIgnoreCase(plugin.getConfig().getString("death-chests.display", "signs"));
+        boolean fallback = active && hologramDisplay && provider() == null;
+        if (fallback && !fallbackReported)
+            plugin.getLogger().warning("Death chests will use signs because DecentHolograms is missing or disabled. "
+                    + "Set death-chests.display to signs or enable a compatible provider.");
+        fallbackReported = fallback;
     }
 
     boolean owned(Block block, DeathGrave grave) {
@@ -95,7 +106,7 @@ final class DeathMarkers {
             hide(g.id());
             return;
         }
-        if (wantsHologram() && show(g, main.getLocation().add(.5, 3, .5))) {
+        if (hologramDisplay && show(g, main.getLocation().add(.5, 3, .5))) {
             removeSigns(w, g);
         } else {
             boolean hadHologram = holograms.contains(g.id());
@@ -106,9 +117,6 @@ final class DeathMarkers {
                 sign(main, BlockFace.WEST, wrap(g.message(), 16), g);
             }
         }
-    }
-    private boolean wantsHologram() {
-        return "hologram".equalsIgnoreCase(plugin.getConfig().getString("death-chests.display", "signs"));
     }
     private void sign(Block main, BlockFace face, List<String> lines, DeathGrave g) {
         Block target = main.getRelative(face);
@@ -148,11 +156,13 @@ final class DeathMarkers {
             if (b.getState(false) instanceof Sign sign && owned(sign, g)) b.setType(Material.AIR, false);
         }
     }
-    private Class<?> api() throws ClassNotFoundException {
+    private Plugin provider() {
         Plugin dh = plugin.getServer().getPluginManager().getPlugin("DecentHolograms");
-        return dh == null || !dh.isEnabled()
-                ? null
-                : dh.getClass().getClassLoader().loadClass("eu.decentsoftware.holograms.api.DHAPI");
+        return dh != null && dh.isEnabled() ? dh : null;
+    }
+    private Class<?> api() throws ClassNotFoundException {
+        Plugin dh = provider();
+        return dh == null ? null : dh.getClass().getClassLoader().loadClass("eu.decentsoftware.holograms.api.DHAPI");
     }
     private static String label(UUID id) {
         return "vps_grave_" + id.toString().replace("-", "");

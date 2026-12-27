@@ -73,6 +73,7 @@ final class DeathChests implements Listener {
     }
     void reload() {
         var config = plugin.getConfig();
+        markers.reload(enabled() || hasSites());
         inventoryFallback = !"vanilla-drops".equalsIgnoreCase(config.getString("death-chests.fallback", "inventory"));
         try {
             date = DateTimeFormatter.ofPattern(config.getString("death-chests.timestamp", "dd/MM/yy HH:ss"))
@@ -417,7 +418,8 @@ final class DeathChests implements Listener {
     private void providerChanged(org.bukkit.plugin.Plugin other) {
         if (other.getName().equals("DecentHolograms") && plugin.isEnabled())
             Bukkit.getScheduler().runTask(plugin, () -> {
-                for (var grave : List.copyOf(graves.values())) refresh(grave, false, true);
+                markers.reload(enabled() || hasSites());
+                for (var id : List.copyOf(loadedSites)) refresh(graves.get(id), false, true);
             });
     }
 

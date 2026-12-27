@@ -584,6 +584,14 @@ public class DeathChestCheck {
                 "complete epitaph in DHAPI label");
         require(b.getRelative(BlockFace.NORTH).isEmpty() && b.getRelative(BlockFace.WEST).isEmpty(),
                 "hologram replaces signs");
+        config.set("death-chests.display", "signs");
+        graves.reload();
+        require(HologramApiFixture.labels.isEmpty() && b.getRelative(BlockFace.NORTH).getState() instanceof Sign
+                        && b.getRelative(BlockFace.WEST).getState() instanceof Sign, "reloading signs retires the label");
+        config.set("death-chests.display", "hologram");
+        graves.reload();
+        require(HologramApiFixture.labels.size() == 1 && b.getRelative(BlockFace.NORTH).isEmpty()
+                        && b.getRelative(BlockFace.WEST).isEmpty(), "switching back leaves exactly one label");
         p.getInventory().clear();
         // Simulate a player save failure after inventory application and before journal acknowledgment.
         doThrow(new IllegalStateException("synthetic interrupted save")).doNothing().when(p).saveData();
