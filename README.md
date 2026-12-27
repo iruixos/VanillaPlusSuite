@@ -1,12 +1,29 @@
-![VanillaPlusSuite Banner](assets/header2.png)
+<p align="center">
+  <img src="assets/icon2.png" alt="VanillaPlusSuite handbook icon" width="180" height="180" />
+</p>
 
-# VanillaPlusSuite
+<h1 align="center">VanillaPlusSuite</h1>
 
-**1.5.13** · Paper 26.4.1 build 88 beta · Java 25
+<p align="center">
+  <strong>Small conveniences for vanilla survival.</strong>
+</p>
 
-**Small quality-of-life improvements. Familiar vanilla survival.**
+<p align="center">
+  <a href="https://iruixos.com/#plugins/vanillaplussuite"><img src="https://flat.badgen.net/badge/website/iruixos.com/00a884" alt="Visit VanillaPlusSuite on iruixos.com" /></a>
+  <a href="https://github.com/iruixos/VanillaPlusSuite/releases/latest"><img src="https://flat.badgen.net/github/release/iruixos/VanillaPlusSuite/latest?color=00a884&amp;label=release" alt="Latest published release" /></a>
+  <a href="LICENSE"><img src="https://flat.badgen.net/github/license/iruixos/VanillaPlusSuite?color=f07832" alt="MIT license" /></a>
+  <a href="https://github.com/iruixos/VanillaPlusSuite/releases"><img src="https://flat.badgen.net/github/assets-dl/iruixos/VanillaPlusSuite/total?color=00a884&amp;label=downloads" alt="GitHub release asset downloads" /></a>
+</p>
 
-VanillaPlusSuite is a modular quality-of-life plugin for **Paper Minecraft servers**, developed by **iruixos**. It adds practical conveniences and optional safeguards while keeping survival gameplay recognizable: no free items, teleport-to-grave commands, automatic repairs, or artificially generated honey. The documentation covers the current modules, including stackable vehicles, command tab completion, and the corrected powder snow bucket placement behaviour.
+<p align="center">
+  <img src="assets/header2.png" alt="A glowing handbook above a lectern in a village of cherry trees and wheat fields at dusk." width="100%" />
+</p>
+
+Recover equipment from a private copper chest, spot ripe crops, protect pets and give new players a clickable handbook. Server owners can configure these features individually.
+
+**VanillaPlusSuite 1.6.0** runs on **Paper 26.4.1** with **Java 25**. Tested on build 88 beta. Players can use a vanilla **Minecraft Java Edition 26.4.1** client.
+
+[Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.0.md)
 
 ## Features
 
@@ -38,21 +55,39 @@ The custom plugin list is always active and uses the existing `bukkit.command.pl
 
 ### Death chests
 
-A death with item drops creates an unwaxed copper chest on glowstone in a clear spot near the player. Copper ages naturally through all four stages. A large inventory gets additional copper chests on the same site. Each chest and its glowstone can recover the whole grave. The two signs show the deceased, server-local time, cause of death and the matching line from `config-deathmessages.yml`. Right-click a sign to read the complete epitaph.
+When a player dies with item drops, the suite looks for a clear, loaded site near the death. It places an unwaxed copper chest on glowstone and adds more chests if needed. Two waxed signs show the player, server time, cause and the matching epitaph. Right-click a sign to read the full message. Copper ages naturally.
 
-For 72 real hours only the owner can claim the items. A right-click equips previously worn armor and restores the offhand if those slots are free. Spare armor goes into storage. Players can make room and click again for anything left. Successful chest claims play three ascending chimes and a burst of happy villager particles. After 72 hours anyone can loot or break the containers and hoppers can transfer their contents. Copper golems skip private and public death chests. After a private grave is emptied its markers disappear. Emptied public chests and their glowstone become ordinary blocks.
+| Situation | How to recover items |
+| --- | --- |
+| First 72 real hours | Only the owner can recover items. Right-click any chest or its glowstone with the main hand. Previously worn armor and the offhand return to free slots. Existing equipment stays in place. |
+| Inventory full | Make room and click again. The grave keeps the remainder. After the last private claim the markers disappear. |
+| No safe site | By default, items return after respawn or the next living login. Make room and use `/vps recover` to collect anything left. |
+| Chest location forgotten | `/vps recover` lists your physical graves privately. Travel to the chest to claim it. |
+| At or after 72 hours | The remaining items move into ordinary chest inventories when the chunk is loaded. Anyone with access can collect or break them. Hoppers can transfer items. Empty public chests and their glowstone remain as ordinary blocks. |
 
-When placement is unsafe, the default inventory fallback returns the drops at respawn or on the next living login. `/vps recover` retries a partial inventory return and lists the player's active chest locations. Closing Minecraft at the death screen, restarting Paper and disabling new death chests all preserve outstanding recoveries. The module follows the death event's item drops, equipment retention and cancellation, and leaves experience to Paper. Back up `plugins/VanillaPlusSuite/death-chests/` together with world and player data.
+Experience stays under Paper's control. The suite respects cancelled deaths and keep-inventory. Copper golems skip marked chests. Disabling the module stops new captures while outstanding claims remain available. A public chest stays public if the server clock moves backwards.
 
-Set `death-chests.display` to `hologram` to show the same information above the chest with DecentHolograms. Signs are the default and appear if the provider is unavailable. The default `timestamp` is `dd/MM/yy HH:ss` in server time. Use `dd/MM/yy HH:mm` for hours and minutes. To leave ordinary drops when placement fails, set `death-chests.fallback` to `vanilla-drops`. Apply settings with `/vps reload`. [DecentHolograms](https://github.com/DecentSoftware-eu/DecentHolograms)
+```yaml
+death-chests:
+  enabled: true
+  display: signs
+  fallback: inventory
+  timestamp: 'dd/MM/yy HH:ss'
+```
 
-Placement checks guild halls, bounty sites, guild reward chests, WayBridge registrations, Nexora gates, WorldGuard regions and LWC coordinate locks. Mark & Mantle RC18 also checks death chest reservations before editing a site and exposes them to the existing companion protection queries. When switching from another death chest plugin, recover outstanding graves with that plugin and disable it before enabling this module for new deaths.
+- Set `display` to `hologram` to use [DecentHolograms](https://github.com/DecentSoftware-eu/DecentHolograms). Signs appear if the provider is unavailable.
+- Set `fallback` to `vanilla-drops` to leave the normal item drops when no safe site is available.
+- The existing timestamp format shows hours and seconds in server time. Use `dd/MM/yy HH:mm` for hours and minutes. Apply changes with `/vps reload`.
+
+Placement checks existing grave reservations, Mark & Mantle sites, WayBridge registrations, Nexora gates, WorldGuard regions and LWC locks. A provider that cannot confirm a safe site prevents placement. WorldGuard and LWC can also restrict collection. Recover outstanding graves from any previous death chest plugin and turn it off before using this module.
+
+**Keep the world, player data and entire plugin directory in the same backup.** Private items are saved in `plugins/VanillaPlusSuite/death-chests/`. The visible chest is empty until public release. A malformed record is reported by filename and left untouched. Stop Paper before investigating it. Preserve the affected file and use a matching backup for recovery. Restoring an old grave file alone can reintroduce items that have already been claimed.
 
 ### Sign editing and WayBridge compatibility
 
 Use `/sign glow [colour]` to enable glowing sign text and `/sign unglow` to disable it (see `/sign help` for the installed command syntax). Named dye colours such as `light_purple` and hex colours such as `#FFAAAA` are supported. Glow changes preserve existing sign text styling; vanilla sign glow applies to an entire sign face and does not accept a line number. Hex glow colours are approximated to a vanilla dye colour. Sign ownership and wax protections remain in force.
 
-When **WayBridge** is installed, registered warp signs are protected against `/sign` editing, including administrative edits. VanillaPlusSuite uses WayBridge's registration API when available and fails closed if it cannot verify registration; this does not change ordinary sign styling.
+When **WayBridge** is installed, registered warp signs are protected against `/sign` editing, including administrative edits. If WayBridge is installed but disabled or its registration API is unavailable, VanillaPlusSuite pauses its sign edits. WorldGuard and LWC checks still apply.
 
 ### Iron doors and trapdoors
 
@@ -80,13 +115,13 @@ Other optional behaviours:
 
 Players automatically enter AFK status after a configurable inactivity period (five minutes by default). `/afk` manually toggles the status, subject to a configurable escalating cooldown intended to discourage chat announcement spam. Actual player movement input, looking around, chatting, commands other than `/afk`, interactions, and inventory activity can clear it. Passive displacement from mob collisions, flowing water, or knockback alone does not count as player activity. While AFK, the player's name is dark grey and `[AFK]` is yellow in the Tab list and, when supported by the viewer's scoreboard, the overhead nametag. The marker can appear as a prefix or suffix.
 
-Public messages announce when someone goes AFK and returns; a separate private return confirmation is optional. Successful manual `/afk` uses increase the cooldown, while blocked attempts neither change AFK status nor broadcast a message. Natural AFK detection and activity-based clearing never use or advance this cooldown. All message strings and announcement toggles are configurable. AFK status **does not** grant damage immunity, prevent mob attacks, alter hunger, or otherwise change survival gameplay. The overhead display uses scoreboard teams and does not overwrite existing teams.
+Public messages announce when someone goes AFK and returns; a separate private return confirmation is optional. Successful manual `/afk` uses increase the cooldown, while blocked attempts neither change AFK status nor broadcast a message. Natural AFK detection and activity-based clearing never use or advance this cooldown. All message strings and announcement toggles are configurable. AFK status **does not** grant damage immunity, prevent mob attacks, alter hunger, or otherwise change survival gameplay. The overhead display respects existing scoreboard teams. Leaving AFK preserves a newer tab name set by another plugin.
 
 ### Armored Elytras
 
 Combine an Elytra with a chestplate on an **anvil**, either by dropping both items on top of it or by placing them into the **anvil GUI** (either slot order). The resulting Armored Elytra is wearable and retains the chestplate's armor properties. Separate it by dropping it onto a **grindstone** or using the **grindstone GUI**; both underlying items are returned. The GUI separation bypasses ordinary disenchanting, so the original enchantments are retained.
 
-The plugin stores the original item data to support reconstruction. A Netherite chestplate can be salvaged if the dropped Armored Elytra is destroyed by fire or lava when the salvage option is enabled. When separating in the GUI, the chestplate goes into the player's inventory, or is dropped nearby if there is no room. The Elytra's durability is carried through separation; other changes made to a combined item may not be reflected in the stored originals.
+Use the same player to drop both ingredients onto one anvil. If a plugin cancels an output, pick up the original ingredients and try again. The plugin saves both original items for separation. A Netherite chestplate can be salvaged if the dropped Armored Elytra is destroyed by fire or lava when the salvage option is enabled. When separating in the GUI, the chestplate goes into the player's inventory, or is dropped nearby if there is no room. The Elytra's durability is carried through separation; other changes made to a combined item may not be reflected in the stored originals.
 
 These mechanics are a **clean-room implementation** and do not incorporate PaperTweaks source code. No special XP cost is charged for the custom anvil GUI combination.
 
@@ -157,9 +192,11 @@ VanillaPlusSuite can issue a customizable **Epic** written handbook to new playe
 - The main book YAML specifies title, author, lore, cover and ordered chapter IDs. Chapter filenames must use **lowercase letters and digits only**. **On startup and `/vps book reload` (or `/vps reload`), the ordered `chapters` list controls the chapter files:** a missing declared chapter is generated as an editable starter YAML; a previously removed chapter is restored from its `config-welcomebook-<id>.yml-BACKUP` file; and an unlisted chapter YAML is renamed to `config-welcomebook-<id>.yml-BACKUP` after the book compiles successfully. Existing backup files are never overwritten. Any backup-name collision aborts the reload with a console warning. Unlisted backups are ignored, and `deliveries.yml` is unaffected. Each file defines `chapter.title`, optional `chapter.index`, and `chapter.pages` containing `title`, `content` and optional per-page `index` terms.
 - Supported limited Markdown: headings (`#`/`##`), paragraphs, line breaks, lists (`- `), bold, italic, strikethrough, inline code, `[text](chapter:rules)`, `[text](page:rules/2)` and HTTPS links. HTML, images, full GitHub Markdown tables and automatic smart layout are **not supported**.
 - Chapter content is split at roughly 170 source characters per page, subject to Minecraft rendering limits; keep pages concise and test layout with the client. A chapter link resolves to its first physical page; index entries can reference specific chapter pages. Repeated terms are consolidated as `LWC [15, 33, 41]`, where each page number is independently clickable; very long reference lists continue onto the next line.
-- At first startup, the module scans existing player history and queues UUIDs for backfill. **Offline inventories are never edited.** Books are handed to players when online, with delivery state in `welcomebook/deliveries.yml`. A full inventory causes the book to drop at the player's location. Automatic issuance occurs once per UUID; losing a book never automatically issues another.
+- At first startup, the module scans existing player history and queues UUIDs for backfill. **Offline inventories are never edited.** Books are handed to players when online, with delivery state in `welcomebook/deliveries.yml`. By default a full inventory causes the book to drop at the player’s location. If the drop is cancelled, delivery stays pending. Automatic issuance occurs once per UUID; losing a book never automatically issues another.
 - Dropped official books are protected against normal damage, including lava, fire, cacti and explosions; **void damage remains permitted**. By default, dropped books **do not despawn from age** (`extended-despawn.lifetime-seconds: 0`), though void damage and administrator removal can still destroy them. A positive lifetime in seconds enables timed despawning; for example, `1800` gives 30 minutes. They show a glowing **entity outline** to help locate them. The experimental dynamic-light module can also place temporary native `LIGHT` blocks near held, dropped, or displayed official books; test on a backup world because temporary block changes and crash recovery require validation.
-- Replace the sample rules and text before inviting players. Both `/vps reload` and `/vps book reload` regenerate the book and refresh official copies in online player inventories, ender chests, dropped items, item frames and currently loaded containers. Copies in offline player inventories and unloaded containers update when their owners join or their chunks/inventories are accessed. The book currently open in a player’s UI may need to be closed and reopened to show new pages. Only PDC-marked official books are changed; standard written books remain untouched.
+- Replace the sample rules and text before inviting players. Both `/vps reload` and `/vps book reload` regenerate the book and refresh official copies in online player inventories, ender chests, dropped items, item frames and currently loaded containers. Copies in offline player inventories and unloaded containers update when their owners join or their chunks/inventories are accessed. The book currently open in a player’s UI may need to be closed and reopened to show new pages. Only marked official books are changed. Standard written books, custom menu previews and unopened loot tables are skipped. Nested shulker inventories are checked up to eight levels deep.
+
+If automatic delivery is suspended, check the console and `welcomebook/deliveries.yml`. Keep a copy before repairing malformed records. Restart Paper after restoring a valid history.
 
 **Dropped-book lifetime:** Under `welcome-book.dropped-book.extended-despawn`, set `lifetime-seconds: 0` (default) to prevent normal age-based despawning, or specify a positive number of seconds to expire dropped copies. Existing dropped books are evaluated against the current setting after `/vps reload`. Indefinite retention may increase the number of loaded item entities; void loss remains permanent, and administrators control replacement copies.
 
@@ -175,30 +212,60 @@ VanillaPlusSuite can issue a customizable **Epic** written handbook to new playe
 | `/vps book backfill` | `vanillaplussuite.admin` | Add missing historic player UUIDs to the one-time delivery queue. |
 | `/vps book status` | `vanillaplussuite.admin` | Show eligibility and delivery counts. |
 
-The base `/vps reload` command still requires `vanillaplussuite.admin` and also reloads the Welcome Book configuration. The two existing `/sign` and `/vps` tab-completion implementations are retained.
+The administrator command `/vps reload` also reloads the Welcome Book. A malformed chapter keeps the last working edition active.
+
+### Welcome Book dynamic lighting (experimental)
+
+The `welcome-book.dropped-book.dynamic-light` section enables **actual level-14 light** from
+held official Welcome Books (main or off hand), dropped official books, item frames,
+item display entities, lecterns, and occupied shelves. Dynamic light sources are managed near online players
+in loaded chunks. Only empty air blocks are temporarily changed to native invisible `LIGHT` blocks.
+The server retains a recovery journal at `welcomebook/dynamic-light-recovery.yml` so orphaned
+lights can be removed on restart or later chunk load. **Do not delete that file until cleanup has completed.**
+Lights follow movement with the configured update interval, but lighting recalculation may look
+less smooth than a client-side dynamic-light mod. The feature temporarily changes world data;
+it does not use packets or claim WorldGuard integration. Test on staging and keep backups.
+No light is placed if suitable empty air is unavailable. Excess sources are limited by `max-sources`.
+A server crash, hard kill or plugin conflict may leave light blocks until journal recovery;
+an unloaded chunk is cleaned only after it loads. This is not intended for Folia.
 
 ## Requirements
 
-- **Server:** Paper 26.4.1. The JAR targets Paper API `26.4.1.build.88-beta`.
-- **Java:** 25 (the Maven project compiles with `--release 25`).
-- **Build from source:** Maven, run `mvn clean package`.
-- **Runtime dependencies:** None declared; LuckPerms is optional for permissions management.
+Use Paper 26.4.1 and Java 25. The build targets Paper API `26.4.1.build.88-beta`. Players need no client mods. Folia support is unverified.
 
-Folia compatibility is **not** claimed.
+The suite runs on its own. It integrates with WayBridge, Nexora, Mark & Mantle, WorldGuard, LWC and DecentHolograms when present. A permissions manager such as LuckPerms is optional.
 
 ## Installation and updating
 
-1. Download a compatible release JAR, or build from source with `mvn clean package`.
-2. Place the JAR in `plugins/` on your Paper server.
-3. Restart to generate `plugins/VanillaPlusSuite/config.yml`.
-4. Configure modules to your liking. `/vps reload` reloads configuration; restart after a JAR upgrade. The `/vps` command supports permission-aware tab completion.
+1. Stop Paper and back up the worlds, player data and complete `plugins/VanillaPlusSuite/` directory together. Keep the previous JAR outside the plugins folder.
+2. Put **one** copy of `vanillaplussuite-1.6.0.jar` in `plugins/`. Keep the existing data directory on upgrades.
+3. Start Paper. Confirm the startup banner reports 1.6.0 and review any warnings before admitting players.
+4. Review `config.yml`, `config-deathmessages.yml` and the sample chapters under `welcomebook/`. Use `/vps reload` after changing settings. Restart Paper for JAR upgrades.
 
-**Upgrades:** Existing settings are retained; missing main configuration options are merged automatically. Before modifying an existing file, the plugin creates a timestamped backup. Death messages are stored separately and migrated once from legacy `config.yml`. Review both configurations after upgrading.
+Existing values and custom death messages carry forward. Missing options are added during migration. Existing YAML files are backed up before a migration changes them. If a reload rejects either configuration file, correct the reported setting and try again. The previous working settings remain active.
+
+### Build and verify
+
+Use JDK 25 and Maven 3.9 or later. From the project root run
+
+```bash
+mvn clean verify
+python3 tools/verify-release.py
+```
+
+For release preparation, run the following in a clean checkout of `main` with Python 3.10 or later.
+
+```bash
+python3 tools/verify-release.py --build --tag release-1.6.0
+```
+
+This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.0.jar` and `target/vanillaplussuite-1.6.0-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
 
 ## Commands
 
 | Command | Description | Permission |
 | --- | --- | --- |
+| `/vps recover` | Retry an inventory return and list your death chest locations. | Players |
 | `/vps reload` | Reload the configuration and relevant tasks. | `vanillaplussuite.admin` |
 | `/afk` | Manually toggle AFK status (subject to a configurable cooldown). | `vanillaplussuite.afk` |
 | `/sign color red [1-4]` | Colour all lines or the specified line on a targeted sign. | `vanillaplussuite.sign.color` |
@@ -246,7 +313,7 @@ Permissions can be managed with LuckPerms. They do not override a disabled modul
 
 ## Configuration
 
-The complete bundled configuration (including the death-message library) is in [`src/main/resources/config.yml`](src/main/resources/config.yml). Most modules have an `enabled` toggle. The examples below reflect the **bundled configuration**, including your selected defaults. Existing installations retain their own config until it is updated manually.
+See [module defaults](src/main/resources/config.yml), [death messages](src/main/resources/config-deathmessages.yml) and [starter handbook chapters](src/main/resources/welcomebook/). Most modules have an `enabled` toggle. The examples below use the bundled defaults except where an opt-in example is marked.
 
 ### Sign glow controls
 
@@ -378,7 +445,7 @@ The animal drop event identifies the producer. Finite stacks merge using the ear
 
 ### End City shulker respawning
 
-Respawning is off by default. To enable it, set `enabled: true` in `plugins/VanillaPlusSuite/config.yml` and run `/vps reload`. The numeric settings are optional.
+Respawning is off by default. The example below opts in. To enable it, set `enabled: true` in `plugins/VanillaPlusSuite/config.yml` and run `/vps reload`. The numeric settings are optional.
 
 ```yaml
 end-city-shulker-respawning:
@@ -396,7 +463,7 @@ This limit applies only to respawns initiated by VanillaPlusSuite. Vanilla gener
 
 The default spacing allows shulkers four or more blocks apart, including directly above one another and across chunk boundaries. `minimum-spacing-blocks` accepts 0–16 blocks. Set it to 0 to turn off the distance check.
 
-The End world must allow monster spawning. Each spot must be inside a loaded city piece and the world border, 16–96 blocks from the nearest eligible player. A purpur block, purpur pillar or end stone bricks must support two clear blocks of air so the shell can open.
+The End world must allow monster spawning. Both `SPAWN_MOBS` and `SPAWN_MONSTERS` must be available and enabled, and the difficulty must permit monsters. Each spot must be inside a loaded city piece and the world border, 16–96 blocks from the nearest eligible player. A purpur block, purpur pillar or end stone bricks must support two clear blocks of air so the shell can open.
 
 ### Unusual block breakage
 
@@ -538,7 +605,7 @@ Migration stops rather than overwriting invalid YAML, and the last backup can be
 - Intended for near-vanilla **Hard Survival**: AFK status is cosmetic/social, while Armored Elytras and Silk Touch budding-amethyst harvesting are explicit gameplay exceptions.
 - Other plugins managing scoreboards, custom inventories, item metadata, signs, display entities, or bee AI may cause conflicts. Test changes on a staging server.
 - The Mob Silencing indicator uses independent text displays and updates their positions each tick near players; monitor performance with unusually large numbers of silenced mobs.
-- Stacked foods, filled buckets, cakes, boats and minecarts need compatibility testing with other item-modifying plugins and automated inventory systems. Powder snow placement from a stack was verified after the placement correction; full-inventory and cauldron cases still warrant testing.
+- Stacked foods, filled buckets, cakes, boats and minecarts need compatibility testing with other item-modifying plugins and automated inventory systems. Paper 26.4.1 tests covered powder snow placement, cancellation, an offhand stack with a full inventory and cauldrons.
 - Experimental bee behaviour has not been fully validated over long periods.
 - Passive item lifetimes may increase entity counts; indefinite preservation should be used cautiously. Only the configured animals’ own product drops qualify.
 - Using workstations for Armored Elytras supports normal clicks and shift-clicks; test unusual third-party inventory interactions before production use.
@@ -549,24 +616,8 @@ Migration stops rather than overwriting invalid YAML, and the last backup can be
 - **Author:** iruixos
 - **Platform:** Paper
 - **Package:** `com.iruixos.vanillaplussuite`
-- **Notes:** This project contains AI-generated code, but was tested by a human in a real PaperMC server :)
+- This project includes AI-assisted code. Version 1.6.0 was checked on disposable Paper servers with simulated players. Test your own production settings on a staging server.
 
 ## License
 
 VanillaPlusSuite is licensed under the MIT License. See [LICENSE](LICENSE) for details.
-
-
-### Welcome Book dynamic lighting (experimental)
-
-The `welcome-book.dropped-book.dynamic-light` section enables **actual level-14 light** from
-held official Welcome Books (main or off hand), dropped official books, item frames,
-item display entities, lecterns, and occupied shelves. Dynamic light sources are managed near online players
-in loaded chunks. Only empty air blocks are temporarily changed to native invisible `LIGHT` blocks.
-The server retains a recovery journal at `welcomebook/dynamic-light-recovery.yml` so orphaned
-lights can be removed on restart or later chunk load. **Do not delete that file until cleanup has completed.**
-Lights follow movement with the configured update interval, but lighting recalculation may look
-less smooth than a client-side dynamic-light mod. The feature temporarily changes world data;
-it does not use packets or claim WorldGuard integration. Test on staging and keep backups.
-No light is placed if suitable empty air is unavailable. Excess sources are limited by `max-sources`.
-A server crash, hard kill or plugin conflict may leave light blocks until journal recovery;
-an unloaded chunk is cleaned only after it loads. This is not intended for Folia.

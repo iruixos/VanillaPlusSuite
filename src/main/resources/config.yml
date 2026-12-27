@@ -72,6 +72,8 @@ grave-coordinates:
 # Owner-only for 72 real hours. Right-click the container or supporting glowstone to recover.
 # All storage starts as unwaxed copper and ages naturally. Copper golems skip death chests.
 # Additional copper chests hold overflow when an unclaimed grave becomes public.
+# Disabling new graves leaves existing claims available. Use /vps recover to find them.
+# Back up death-chests/, player data and worlds together.
 death-chests:
   enabled: true
   # hologram uses DecentHolograms when available and falls back to signs.
@@ -332,7 +334,7 @@ welcome-book:
   commands:
     allow-players: true
   dropped-book:
-    # Experimental dev.1: this is an ENTITY GLOW OUTLINE, not block lighting.
+    # Shows an outline around the dropped book entity. Block lighting is configured below.
     glowing-outline: true
     damage-protection:
       enabled: true
@@ -343,7 +345,7 @@ welcome-book:
       lifetime-seconds: 0
     # Experimental real lighting: uses temporary native LIGHT blocks in EMPTY AIR.
     # The plugin journals and restores these blocks; it never edits solid or water blocks.
-    # Test with WorldGuard/other block plugins. Back up your world during dev testing.
+    # Test with other block plugins and keep the light journal with your world backup.
     dynamic-light:
       enabled: true
       level: 14
