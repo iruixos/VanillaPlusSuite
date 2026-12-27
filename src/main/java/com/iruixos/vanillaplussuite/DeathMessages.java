@@ -91,9 +91,14 @@ final class DeathMessages {
         World world = loc.getWorld();
         if (world == null) return false;
         int x = loc.getBlockX(), y = loc.getBlockY(), z = loc.getBlockZ();
-        for (int dx=-radius;dx<=radius;dx++) for (int dy=-radius;dy<=radius;dy++) for (int dz=-radius;dz<=radius;dz++) {
-            int by=y+dy;
-            if (by >= world.getMinHeight() && by < world.getMaxHeight() && world.getBlockAt(x+dx,by,z+dz).getType()==material) return true;
+        int bottom = Math.max(world.getMinHeight(), y - radius);
+        int top = Math.min(world.getMaxHeight() - 1, y + radius);
+        for (int bx = x - radius; bx <= x + radius; bx++) {
+            for (int bz = z - radius; bz <= z + radius; bz++) {
+                if (!world.isChunkLoaded(bx >> 4, bz >> 4)) continue;
+                for (int by = bottom; by <= top; by++)
+                    if (world.getBlockAt(bx, by, bz).getType() == material) return true;
+            }
         }
         return false;
     }

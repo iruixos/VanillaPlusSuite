@@ -2,7 +2,6 @@ package com.iruixos.vanillaplussuite;
 
 import org.bukkit.*;
 import org.bukkit.block.*;
-import org.bukkit.block.data.Ageable;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.block.data.type.TrapDoor;
@@ -18,7 +17,6 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryType;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -34,11 +32,13 @@ import java.lang.reflect.InvocationTargetException;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.ChatColor;
 import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
 
 public final class VanillaPlusSuite extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
     private NamespacedKey graveKey;
     private final Set<String> unavailableProtection = new HashSet<>();
     private final Map<String, Long> notices = new HashMap<>();
+    private long nextNoticeSweep;
     private BukkitTask harvestTask;
     private final Map<Location, BukkitTask> ironDoorCloseTasks = new HashMap<>();
     private final Random random = new Random();
@@ -159,8 +159,13 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
     private void message(Player p, String text) { PluginMessages.send(p, text); }
     private boolean cooldown(String key, int seconds) {
         long now = System.currentTimeMillis();
-        if (now - notices.getOrDefault(key, 0L) < seconds * 1000L) return false;
-        notices.put(key, now); return true;
+        if (now >= nextNoticeSweep) {
+            notices.values().removeIf(until -> until <= now);
+            nextNoticeSweep = now + 60_000;
+        }
+        if (now < notices.getOrDefault(key, 0L)) return false;
+        if (seconds > 0) notices.put(key, now + seconds * 1000L);
+        return true;
     }
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (command.getName().equalsIgnoreCase("afk")) {
@@ -647,43 +652,44 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         if (!on("anvil-preservation") || !getConfig().getBoolean("anvil-preservation.warn-on-use")) return;
         if (!(e.getWhoClicked() instanceof Player p) || e.getView().getTopInventory().getType() != InventoryType.ANVIL) return;
         if (e.getRawSlot() != 2 || e.getCurrentItem() == null || e.getCurrentItem().getType().isAir()) return;
-        Location loc = p.getLocation();
-        Block target = loc.getBlock();
-        // InventoryView does not guarantee the exact anvil location; inspect nearby anvils only.
-        boolean damaged = false;
-        for (int x=-3;x<=3 && !damaged;x++) for(int y=-2;y<=2 && !damaged;y++) for(int z=-3;z<=3;z++) {
-            Material type = target.getRelative(x,y,z).getType();
-            if (type == Material.DAMAGED_ANVIL) { damaged=true; break; }
-        }
-        if (damaged && cooldown("anvil:"+p.getUniqueId(), getConfig().getInt("anvil-preservation.cooldown-seconds",30)))
-            message(p,"Warning: a nearby anvil is heavily damaged and may break during use.");
+        if (nearDamagedAnvil(p.getLocation())
+                && cooldown("anvil:" + p.getUniqueId(), getConfig().getInt("anvil-preservation.cooldown-seconds", 30)))
+            message(p, "Warning: a nearby anvil is heavily damaged and may break during use.");
     }
+
+    private static boolean nearDamagedAnvil(Location origin) {
+        World world = origin.getWorld();
+        int low = Math.max(world.getMinHeight(), origin.getBlockY() - 2);
+        int high = Math.min(world.getMaxHeight() - 1, origin.getBlockY() + 2);
+        for (int x = origin.getBlockX() - 3; x <= origin.getBlockX() + 3; x++) {
+            for (int z = origin.getBlockZ() - 3; z <= origin.getBlockZ() + 3; z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+                for (int y = low; y <= high; y++)
+                    if (world.getBlockAt(x, y, z).getType() == Material.DAMAGED_ANVIL) return true;
+            }
+        }
+        return false;
+    }
+
     private void startHarvestTask() {
         if (harvestTask != null) harvestTask.cancel();
+        harvestTask = null;
         if (!on("harvest-indicators")) return;
-        long period = Math.max(20L, getConfig().getLong("harvest-indicators.interval-ticks",60));
+        var indicators = HarvestIndicators.read(getConfig());
+        if (indicators.chance() == 0) return;
+        long period = Math.max(20L, getConfig().getLong("harvest-indicators.interval-ticks", 60));
         harvestTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
-            int radius = Math.max(1, Math.min(16, getConfig().getInt("harvest-indicators.radius",8)));
-            int max = Math.max(1, Math.min(1000, getConfig().getInt("harvest-indicators.max-blocks-per-player",300)));
-            double chance = Math.max(0,Math.min(1,getConfig().getDouble("harvest-indicators.particle-chance",.1)));
-            for (Player p : Bukkit.getOnlinePlayers()) {
-                Location center = p.getLocation(); World w = p.getWorld(); int scanned=0;
-                // Random sampling prevents scanning an entire cube every tick.
-                for (int i=0;i<max;i++) {
-                    int x=random.nextInt(radius*2+1)-radius, y=random.nextInt(7)-3, z=random.nextInt(radius*2+1)-radius;
-                    Block b=w.getBlockAt(center.getBlockX()+x,center.getBlockY()+y,center.getBlockZ()+z);
-                    if (!(b.getBlockData() instanceof Ageable age) || age.getAge()!=age.getMaximumAge()) continue;
-                    if (!Set.of(Material.WHEAT,Material.CARROTS,Material.POTATOES,Material.BEETROOTS,Material.NETHER_WART).contains(b.getType())) continue;
-                    if (random.nextDouble()<chance) p.spawnParticle(Particle.HAPPY_VILLAGER,b.getLocation().add(.5,.8,.5),1,.15,.1,.15,0);
-                    scanned++;
-                }
-            }
+            var rng = ThreadLocalRandom.current();
+            for (Player player : Bukkit.getOnlinePlayers()) indicators.show(player, rng);
         }, period, period);
     }
+
     @EventHandler(ignoreCancelled=true, priority=EventPriority.HIGH) public void onPetAttack(EntityDamageByEntityEvent e) {
-        if (!on("pet-protection") || !(e.getEntity() instanceof Tameable pet) || !pet.isTamed() || pet.getOwner()==null) return;
-        if (!(e.getDamager() instanceof Player attacker)) return;
-        boolean own = pet.getOwner().getUniqueId().equals(attacker.getUniqueId());
+        if (!(e.getDamager() instanceof Player attacker) || !(e.getEntity() instanceof Tameable pet)
+                || !pet.isTamed() || !on("pet-protection")) return;
+        UUID owner = pet.getOwnerUniqueId();
+        if (owner == null) return;
+        boolean own = owner.equals(attacker.getUniqueId());
         if ((own && getConfig().getBoolean("pet-protection.protect-own",true)) || (!own && getConfig().getBoolean("pet-protection.protect-others",false))) {
             e.setCancelled(true);
             if (getConfig().getBoolean("pet-protection.notify-attacker",true) && cooldown("pet:"+attacker.getUniqueId(),10)) message(attacker,"Direct attacks on this tamed animal are protected.");
@@ -737,7 +743,8 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             // A scheduler tick is 1/20 second. Work only on the main thread.
             BukkitTask task = Bukkit.getScheduler().runTaskLater(this, () -> {
                 ironDoorCloseTasks.remove(key);
-                if (!on("iron-door-interaction")
+                if (!key.isWorldLoaded() || !key.getWorld().isChunkLoaded(key.getBlockX() >> 4, key.getBlockZ() >> 4)
+                        || !on("iron-door-interaction")
                         || !getConfig().getBoolean("iron-door-interaction.auto-close.enabled", false)) return;
                 Block bottomBlock = key.getBlock();
                 Block topBlock = bottomBlock.getRelative(BlockFace.UP);
@@ -798,7 +805,8 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
                     getConfig().getLong("iron-door-interaction.auto-close.delay-seconds", 5L)));
             BukkitTask task = Bukkit.getScheduler().runTaskLater(this, () -> {
                 ironDoorCloseTasks.remove(key);
-                if (!on("iron-door-interaction")
+                if (!key.isWorldLoaded() || !key.getWorld().isChunkLoaded(key.getBlockX() >> 4, key.getBlockZ() >> 4)
+                        || !on("iron-door-interaction")
                         || !getConfig().getBoolean("iron-door-interaction.include-trapdoors", true)
                         || !getConfig().getBoolean("iron-door-interaction.auto-close.enabled", false)) return;
                 Block current = key.getBlock();

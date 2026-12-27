@@ -96,6 +96,7 @@ final class EndCityShulkers {
         Collections.shuffle(pieces);
         var random = ThreadLocalRandom.current();
         Set<Location> attempted = new HashSet<>();
+        Set<Chunk> full = new HashSet<>();
         for (int i = 0; i < Math.min(MAX_PIECES, pieces.size()); i++) {
             BoundingBox piece = pieces.get(i).getBoundingBox();
             for (int sample = 0; sample < COLUMNS_PER_PIECE; sample++) {
@@ -104,14 +105,18 @@ final class EndCityShulkers {
                 int z = random.nextInt((int) piece.getMinZ(), (int) piece.getMaxZ() + 1);
                 if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
                 Chunk chunk = world.getChunkAt(x >> 4, z >> 4);
-                if (!chunk.isEntitiesLoaded()) continue;
+                if (!chunk.isEntitiesLoaded() || full.contains(chunk)) continue;
                 Location spot = findSpot(world, x, z, piece, visitors, attempted);
-                if (spot != null && !atPopulationCap(chunk)) {
-                    // A protection plugin may veto this spot. Count the attempt either way.
-                    attempted.add(spot);
-                    world.spawn(spot, Shulker.class, SpawnReason.NATURAL);
-                    if (attempted.size() >= maxSpawnsPerCity) return;
+                if (spot == null) continue;
+                // Cache only a rejection, and only for this survey. A successful spawn can
+                // fill the last slot, so never reuse an earlier count for another attempt.
+                if (atPopulationCap(chunk)) {
+                    full.add(chunk);
+                    continue;
                 }
+                attempted.add(spot);
+                world.spawn(spot, Shulker.class, SpawnReason.NATURAL);
+                if (attempted.size() >= maxSpawnsPerCity) return;
             }
         }
     }

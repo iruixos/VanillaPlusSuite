@@ -175,6 +175,18 @@ class EndCityShulkersTest {
         verify(room.world).spawn(room.spot, Shulker.class, SpawnReason.NATURAL);
     }
 
+    @Test void aFullChunkIsCountedOncePerSurveyAndIsReconsideredNextTime() {
+        var room = new Room();
+        for (int y = 69; y < 100; y += 4) room.addFloor(y);
+        room.fillChunk(8);
+        room.attempt();
+        room.verifyNoSpawn();
+        verify(room.chunk).getEntities();
+        room.residents.removeLast();
+        room.attempt();
+        verify(room.world, atLeastOnce()).spawn(any(), eq(Shulker.class), eq(SpawnReason.NATURAL));
+    }
+
     @Test void multipleFloorAttemptsCannotOvershootTheLastChunkSlot() {
         var room = new Room();
         room.fillChunk(7);

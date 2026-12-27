@@ -19,10 +19,10 @@ final class UnusualBlockBreakage implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBlockBreak(BlockBreakEvent event) {
-        if (!plugin.getConfig().getBoolean("unusual-block-breakage.enabled", true)
-                || !plugin.getConfig().getBoolean("unusual-block-breakage.budding-amethyst", true)) return;
         Block block = event.getBlock();
         if (block.getType() != Material.BUDDING_AMETHYST) return;
+        if (!plugin.getConfig().getBoolean("unusual-block-breakage.enabled", true)
+                || !plugin.getConfig().getBoolean("unusual-block-breakage.budding-amethyst", true)) return;
         if (!event.isDropItems()) return;
         if (event.getPlayer().getGameMode() != GameMode.SURVIVAL) return;
         ItemStack tool = event.getPlayer().getInventory().getItemInMainHand();
@@ -31,7 +31,9 @@ final class UnusualBlockBreakage implements Listener {
         // protection-plugin cancellation, and does not duplicate the vanilla block loot.
         var location = block.getLocation();
         plugin.getServer().getScheduler().runTask(plugin, () -> {
-            if (location.getBlock().getType() != Material.AIR) return;
+            if (event.isCancelled() || !event.isDropItems() || !location.isWorldLoaded()
+                    || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
+                    || location.getBlock().getType() != Material.AIR) return;
             location.getWorld().dropItemNaturally(location.clone().add(0.5, 0.5, 0.5),
                     new ItemStack(Material.BUDDING_AMETHYST));
         });
