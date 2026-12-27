@@ -1,0 +1,79 @@
+package com.iruixos.vanillaplussuite;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.logging.Logger;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class ConfigurationUpgradeTest {
+    @TempDir Path directory;
+    private Path main, messages;
+    private DeathMessagesConfig settings;
+
+    @BeforeEach void init() {
+        var plugin = mock(VanillaPlusSuite.class);
+        when(plugin.getDataFolder()).thenReturn(directory.toFile());
+        when(plugin.getLogger()).thenReturn(Logger.getAnonymousLogger());
+        when(plugin.getResource(anyString())).thenAnswer(call ->
+                getClass().getClassLoader().getResourceAsStream(call.getArgument(0)));
+        main = directory.resolve("config.yml");
+        messages = directory.resolve("config-deathmessages.yml");
+        settings = new DeathMessagesConfig(plugin);
+    }
+
+    @ParameterizedTest @ValueSource(strings = {
+            "death-chests: false", "harvest-indicators:\n  particle-chance: .NaN",
+            "inventory-totems:\n  enabled: 'true'", "afk-detection:\n  manual-cooldown:\n    steps-seconds: [1, text]",
+            "death-messages:\n  messages: false", "mob-silencing:\n  trigger-names: [x, 0]", ""
+    })
+    void invalidMappingOrLeafDoesNotReplaceOperatorValues(String input) throws Exception {
+        Files.writeString(main, input);
+        assertThrows(IOException.class, settings::reloadAndMigrate);
+        assertEquals(input, Files.readString(main));
+        assertFalse(Files.exists(messages));
+        assertNull(settings.getConfig());
+    }
+
+    @Test void aBadCategoryKeepsThePreviousMessagesAndLeavesBothFilesAlone() throws Exception {
+        Files.writeString(main, "inventory-totems:\n  enabled: true\n");
+        settings.reloadAndMigrate();
+        var live = settings.getConfig();
+        String invalid = "death-messages:\n  messages:\n    fall: {bad: key}\n";
+        Files.writeString(messages, invalid);
+        Files.writeString(main, "plugin-list: true\n");
+        IOException error = assertThrows(IOException.class, settings::reloadAndMigrate);
+        assertTrue(error.getMessage().contains("death-messages.messages.fall"));
+        assertSame(live, settings.getConfig());
+        assertEquals(invalid, Files.readString(messages));
+        assertEquals("plugin-list: true\n", Files.readString(main));
+    }
+
+    @Test void migrationIsRepeatableAndKeepsExplicitEmptyListsAndUnknownOptions() throws Exception {
+        String input = "custom: 8\ndeath-messages:\n  messages:\n    fall: []\n    generic: ['A custom line']\n";
+        Files.writeString(main, input);
+        settings.reloadAndMigrate();
+        assertEquals(List.of(), settings.getConfig().getStringList("death-messages.messages.fall"));
+        assertEquals(List.of("A custom line"), settings.getConfig().getStringList("death-messages.messages.generic"));
+        assertFalse(settings.getConfig().getStringList("death-messages.messages.mob").isEmpty());
+        String first = Files.readString(main), second = Files.readString(messages);
+        assertEquals(8, YamlConfiguration.loadConfiguration(main.toFile()).getInt("custom"));
+        settings.reloadAndMigrate();
+        assertEquals(first, Files.readString(main));
+        assertEquals(second, Files.readString(messages));
+        try (var backups = Files.newDirectoryStream(directory, "*.backup-*")) {
+            var iterator = backups.iterator();
+            assertEquals(input, Files.readString(iterator.next()));
+            assertFalse(iterator.hasNext());
+        }
+    }
+}

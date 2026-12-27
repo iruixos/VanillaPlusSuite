@@ -64,7 +64,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             deathMessagesConfig.reloadAndMigrate();
             reloadConfig();
         } catch (Exception e) {
-            getLogger().severe("Unable to load/migrate death message configuration: " + e.getMessage());
+            getLogger().severe("Cannot load VanillaPlusSuite configuration: " + e.getMessage());
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
@@ -198,8 +198,8 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             try {
                 deathMessagesConfig.reloadAndMigrate();
             } catch (Exception e) {
-                PluginMessages.send(sender, "Reload aborted: death-message configuration error. Check console.");
-                getLogger().severe("Death-message configuration reload failed: " + e.getMessage());
+                PluginMessages.send(sender, "Reload aborted. Check config.yml and config-deathmessages.yml in the console.");
+                getLogger().severe("Configuration reload failed: " + e.getMessage());
                 return true;
             }
             reloadConfig();

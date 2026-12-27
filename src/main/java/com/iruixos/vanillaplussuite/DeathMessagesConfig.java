@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Map;
 
 /** Manages death messages outside the main config, including lossless-value migration. */
@@ -44,12 +45,19 @@ final class DeathMessagesConfig {
         try (InputStream input = plugin.getResource("config.yml");
              InputStream deathInput = plugin.getResource("config-deathmessages.yml")) {
             if (input == null || deathInput == null) throw new IOException("Bundled configuration resources missing");
-            defaults = YamlConfiguration.loadConfiguration(new InputStreamReader(input, StandardCharsets.UTF_8));
-            deathDefaults = YamlConfiguration.loadConfiguration(new InputStreamReader(deathInput, StandardCharsets.UTF_8));
+            defaults = new YamlConfiguration();
+            deathDefaults = new YamlConfiguration();
+            defaults.load(new InputStreamReader(input, StandardCharsets.UTF_8));
+            deathDefaults.load(new InputStreamReader(deathInput, StandardCharsets.UTF_8));
         }
 
         // Don't silently overwrite or discard invalid existing external YAML.
-        YamlConfiguration death = deathFile.isFile() ? loadStrict(deathFile) : deathDefaults;
+        if (deathFile.exists() && !deathFile.isFile()) throw new IOException("Not a file: " + deathFile);
+        validate(mainFile, main, defaults);
+        validate(mainFile, main, deathDefaults);
+        YamlConfiguration death = deathFile.isFile() ? loadStrict(deathFile) : new YamlConfiguration();
+        if (deathFile.isFile()) validate(deathFile, death, deathDefaults);
+        else death.loadFromString(deathDefaults.saveToString());
         boolean hadLegacy = main.isConfigurationSection("death-messages");
         boolean createExternal = !deathFile.isFile();
         boolean changeMain = hadLegacy;
@@ -108,6 +116,26 @@ final class DeathMessagesConfig {
                 ? "Migrated legacy death messages to config-deathmessages.yml."
                 : "Created config-deathmessages.yml with bundled defaults.");
         if (changeMain) plugin.getLogger().info("Updated config.yml.");
+    }
+
+    // A scalar in place of a mapping would be overwritten by set("module.child", ...).
+    // Check both files before filling defaults or advancing the live configuration.
+    private static void validate(File file, YamlConfiguration candidate, YamlConfiguration defaults) throws IOException {
+        if (candidate.getKeys(false).isEmpty()) throw new IOException(file.getName() + " is empty");
+        for (String key : defaults.getKeys(true)) {
+            Object value = candidate.get(key);
+            if (value == null) continue;
+            Object expected = defaults.get(key);
+            boolean valid = switch (expected) {
+                case ConfigurationSection ignored -> value instanceof ConfigurationSection;
+                case Double ignored -> value instanceof Number number && Double.isFinite(number.doubleValue());
+                case List<?> ignored -> value instanceof List<?> list && (key.endsWith(".steps-seconds")
+                        ? list.stream().allMatch(v -> v instanceof Integer n && n >= 0)
+                        : list.stream().allMatch(String.class::isInstance));
+                default -> expected.getClass().isInstance(value);
+            };
+            if (!valid) throw new IOException(file.getName() + " has an invalid value at " + key);
+        }
     }
 
     private static YamlConfiguration loadStrict(File file) throws IOException, InvalidConfigurationException {
