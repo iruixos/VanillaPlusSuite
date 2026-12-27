@@ -25,8 +25,21 @@ import java.util.*;
 final class AfkDetection implements Listener {
     private final JavaPlugin plugin;
     private final Map<UUID, Long> lastActivity = new HashMap<>();
-    private final Map<UUID, Component> originalTabNames = new HashMap<>();
-    private final Map<UUID, String> ownedTeams = new HashMap<>();
+    private record TabName(Component before, Component applied) {}
+
+    private record OwnedTeam(Scoreboard board, String id, Team team, String entry) {
+        void release() {
+            // Bukkit can return a new wrapper for the same team. Compare the underlying team.
+            if (!team.equals(board.getTeam(id))) return;
+            team.removeEntry(entry);
+            if (team.getSize() == 0) team.unregister();
+        }
+    }
+
+    private final Map<UUID, TabName> tabNames = new HashMap<>();
+    private final Map<UUID, OwnedTeam> ownedTeams = new HashMap<>();
+    private boolean movement, looking;
+    private double movementThresholdSquared;
     private final Set<UUID> afk = new HashSet<>();
     // Manual /afk history is independent from natural inactivity detection.
     private final Map<UUID, ManualCooldown> manualCooldowns = new HashMap<>();
@@ -46,6 +59,11 @@ final class AfkDetection implements Listener {
     void restart() {
         stop();
         if (!plugin.getConfig().getBoolean("afk-detection.enabled", true)) return;
+        var config = plugin.getConfig();
+        movement = config.getBoolean("afk-detection.activity.movement", true);
+        looking = config.getBoolean("afk-detection.activity.look-around", true);
+        double threshold = Math.max(0, config.getDouble("afk-detection.movement-threshold", 0.05));
+        movementThresholdSquared = threshold * threshold;
         long now = System.currentTimeMillis();
         for (Player player : Bukkit.getOnlinePlayers()) lastActivity.put(player.getUniqueId(), now);
         long interval = Math.max(1, plugin.getConfig().getLong("afk-detection.check-interval-seconds", 5)) * 20L;
@@ -58,20 +76,18 @@ final class AfkDetection implements Listener {
             Player player = Bukkit.getPlayer(uuid);
             if (player != null) clearAfk(player, false);
         }
-        for (String name : new HashSet<>(ownedTeams.values())) {
-            Team team = Bukkit.getScoreboardManager().getMainScoreboard().getTeam(name);
-            if (team != null) team.unregister();
-        }
-        ownedTeams.clear(); originalTabNames.clear(); afk.clear(); lastActivity.clear();
+        ownedTeams.values().forEach(OwnedTeam::release);
+        ownedTeams.clear(); tabNames.clear(); afk.clear(); lastActivity.clear();
     }
 
     private void checkPlayers() {
         long now = System.currentTimeMillis();
         long timeout = Math.max(1, plugin.getConfig().getLong("afk-detection.timeout-seconds", 300)) * 1000L;
         // Avoid retaining offline players' expired cooldown history indefinitely.
+        long resetAfter = resetAfterMillis();
         manualCooldowns.entrySet().removeIf(entry ->
                 now >= entry.getValue().blockedUntilMillis
-                && now - entry.getValue().lastUseMillis >= resetAfterMillis());
+                && now - entry.getValue().lastUseMillis >= resetAfter);
         for (Player player : Bukkit.getOnlinePlayers()) {
             UUID uuid = player.getUniqueId();
             lastActivity.putIfAbsent(uuid, now);
@@ -149,7 +165,10 @@ final class AfkDetection implements Listener {
     }
 
     private ChatColor legacyColor(String key, ChatColor fallback) {
-        try { return ChatColor.valueOf(plugin.getConfig().getString("afk-detection.display." + key, "").toUpperCase(Locale.ROOT)); }
+        try {
+            var configured = ChatColor.valueOf(plugin.getConfig().getString("afk-detection.display." + key, "").toUpperCase(Locale.ROOT));
+            return configured.isColor() ? configured : fallback;
+        }
         catch (IllegalArgumentException ex) { return fallback; }
     }
 
@@ -158,24 +177,24 @@ final class AfkDetection implements Listener {
         if (!afk.add(uuid)) return;
         String marker = plugin.getConfig().getString("afk-detection.display.marker", "[AFK]");
         if (plugin.getConfig().getBoolean("afk-detection.display.tab-list", true)) {
-            originalTabNames.put(uuid, player.playerListName());
             Component name = Component.text(player.getName(), color("name-color", NamedTextColor.DARK_GRAY));
             Component label = Component.text(marker, color("marker-color", NamedTextColor.YELLOW));
-            player.playerListName(prefix() ? label.append(Component.space()).append(name) : name.append(Component.space()).append(label));
+            Component applied = prefix() ? label.append(Component.space()).append(name) : name.append(Component.space()).append(label);
+            tabNames.put(uuid, new TabName(player.playerListName(), applied));
+            player.playerListName(applied);
         }
         if (plugin.getConfig().getBoolean("afk-detection.display.overhead-nametag", true)) {
             Scoreboard board = Bukkit.getScoreboardManager().getMainScoreboard();
             // Never hijack another plugin's existing team.
-            if (board.getEntryTeam(player.getName()) == null) {
-                String teamName = "vpsafk" + uuid.toString().replace("-", "").substring(0, 10);
-                Team team = board.getTeam(teamName);
-                if (team == null) team = board.registerNewTeam(teamName);
+            String teamName = "vpsafk" + uuid.toString().replace("-", "").substring(0, 10);
+            if (board.getEntryTeam(player.getName()) == null && board.getTeam(teamName) == null) {
+                Team team = board.registerNewTeam(teamName);
                 team.setColor(legacyColor("name-color", ChatColor.DARK_GRAY));
                 String label = legacyColor("marker-color", ChatColor.YELLOW) + marker;
                 if (prefix()) team.setPrefix(label + " " + legacyColor("name-color", ChatColor.DARK_GRAY));
                 else team.setSuffix(" " + label);
                 team.addEntry(player.getName());
-                ownedTeams.put(uuid, teamName);
+                ownedTeams.put(uuid, new OwnedTeam(board, teamName, team, player.getName()));
             }
         }
         announce(player, "broadcast-on-afk", "afk", "&7[Vanilla+] &e{player} &7is now AFK.");
@@ -185,12 +204,10 @@ final class AfkDetection implements Listener {
     private void clearAfk(Player player, boolean announceReturn) {
         UUID uuid = player.getUniqueId();
         if (!afk.remove(uuid)) return;
-        if (originalTabNames.containsKey(uuid)) player.playerListName(originalTabNames.remove(uuid));
-        String teamName = ownedTeams.remove(uuid);
-        if (teamName != null) {
-            Team team = Bukkit.getScoreboardManager().getMainScoreboard().getTeam(teamName);
-            if (team != null) team.unregister();
-        }
+        TabName tab = tabNames.remove(uuid);
+        if (tab != null && tab.applied().equals(player.playerListName())) player.playerListName(tab.before());
+        OwnedTeam team = ownedTeams.remove(uuid);
+        if (team != null) team.release();
         if (announceReturn) {
             announce(player, "broadcast-on-return", "return", "&7[Vanilla+] &e{player} &7is no longer AFK.");
             if (plugin.getConfig().getBoolean("afk-detection.messages.notify-on-return", true)) {
@@ -210,34 +227,34 @@ final class AfkDetection implements Listener {
         Bukkit.broadcastMessage(PluginMessages.format(formatMessage(format, player)));
     }
 
-    @EventHandler public void onJoin(PlayerJoinEvent event) { lastActivity.put(event.getPlayer().getUniqueId(), System.currentTimeMillis()); }
+    @EventHandler public void onJoin(PlayerJoinEvent event) {
+        if (isRunning()) lastActivity.put(event.getPlayer().getUniqueId(), System.currentTimeMillis());
+    }
     @EventHandler public void onQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer(); clearAfk(player, false); lastActivity.remove(player.getUniqueId());
     }
     @EventHandler public void onMove(PlayerMoveEvent event) {
-        if (!enabled("movement") && !enabled("look-around")) return;
+        if (!isRunning() || (!movement && !looking)) return;
         Location from = event.getFrom(), to = event.getTo();
         if (to == null) return;
-        boolean look = from.getYaw() != to.getYaw() || from.getPitch() != to.getPitch();
-        double threshold = Math.max(0, plugin.getConfig().getDouble("afk-detection.movement-threshold", 0.05));
-        // A position change alone is not evidence of player activity: mobs,
-        // water, pistons and knockback can move an idle player. Require an
-        // actual movement input reported by the client before counting it.
-        Input input = event.getPlayer().getCurrentInput();
-        boolean intentionalMovement = input.isForward() || input.isBackward()
-                || input.isLeft() || input.isRight() || input.isJump();
-        boolean moved = from.getWorld().equals(to.getWorld())
-                && from.distanceSquared(to) >= threshold * threshold;
-        if ((look && enabled("look-around"))
-                || (moved && intentionalMovement && enabled("movement"))) activity(event.getPlayer());
+        if (looking && (from.getYaw() != to.getYaw() || from.getPitch() != to.getPitch())) {
+            activity(event.getPlayer());
+            return;
+        }
+        // Currents, pistons and collisions can move an idle player without input.
+        if (movement && Objects.equals(from.getWorld(), to.getWorld())
+                && from.distanceSquared(to) >= movementThresholdSquared
+                && moving(event.getPlayer().getCurrentInput())) activity(event.getPlayer());
     }
+
+    private static boolean moving(Input input) {
+        return input.isForward() || input.isBackward() || input.isLeft() || input.isRight() || input.isJump();
+    }
+
     // The input event also handles the start of movement and jumping when
     // the player's location has not yet visibly changed (e.g. against a wall).
     @EventHandler public void onInput(PlayerInputEvent event) {
-        if (!enabled("movement")) return;
-        Input input = event.getInput();
-        if (input.isForward() || input.isBackward() || input.isLeft()
-                || input.isRight() || input.isJump()) activity(event.getPlayer());
+        if (isRunning() && movement && moving(event.getInput())) activity(event.getPlayer());
     }
     @EventHandler public void onInteract(PlayerInteractEvent event) { if (enabled("interactions")) activity(event.getPlayer()); }
     @EventHandler public void onInteractEntity(PlayerInteractEntityEvent event) { if (enabled("interactions")) activity(event.getPlayer()); }
@@ -252,9 +269,10 @@ final class AfkDetection implements Listener {
         activity(event.getPlayer());
     }
     @EventHandler public void onChat(AsyncChatEvent event) {
-        if (!enabled("chat")) return;
         UUID uuid = event.getPlayer().getUniqueId();
         Bukkit.getScheduler().runTask(plugin, () -> {
+            // Paper may deliver chat off the server thread while configuration is reloading.
+            if (!enabled("chat")) return;
             Player player = Bukkit.getPlayer(uuid);
             if (player != null) activity(player);
         });
