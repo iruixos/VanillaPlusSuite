@@ -1,0 +1,570 @@
+package com.iruixos.vanillaplussuite;
+
+import java.io.IOException;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import org.bukkit.*;
+import org.bukkit.block.*;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Player;
+import org.bukkit.event.*;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.player.*;
+import org.bukkit.event.world.*;
+import org.bukkit.inventory.*;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.BoundingBox;
+
+final class DeathChests implements Listener {
+    private record Region(UUID world, int x, int z) {
+        static Region of(DeathGrave.Site s) {
+            return new Region(s.world(), s.x() >> 4, s.z() >> 4);
+        }
+        static Region of(Chunk c) {
+            return new Region(c.getWorld().getUID(), c.getX(), c.getZ());
+        }
+    }
+    private record Capture(UUID id, String previousEmergency, boolean emergency) {}
+    private final VanillaPlusSuite plugin;
+    private final Clock clock;
+    private final DeathGraveStore store;
+    private final DeathSites sites;
+    private final DeathMarkers markers;
+    private final NamespacedKey emergency;
+    private final Map<UUID, DeathGrave> graves = new LinkedHashMap<>();
+    private final Map<Region, Set<UUID>> regions = new HashMap<>();
+    private final Map<PlayerDeathEvent, Capture> captures = new WeakHashMap<>();
+    private DateTimeFormatter date;
+    private BukkitTask task;
+    private int displayTicks;
+    private boolean inventoryFallback;
+
+    DeathChests(VanillaPlusSuite plugin, Clock clock) {
+        this.plugin = plugin;
+        this.clock = clock;
+        store = new DeathGraveStore(plugin.getDataFolder().toPath().resolve("death-chests"));
+        markers = new DeathMarkers(plugin);
+        sites = new DeathSites(plugin);
+        emergency = new NamespacedKey(plugin, "death_return");
+    }
+    void start() {
+        try {
+            store.load(this::index, s -> plugin.getLogger().severe(s));
+        } catch (IOException e) {
+            error("Loading death chests", e);
+        }
+        reload();
+        task = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            // A /dh reload can clear temporary holograms without disabling the provider.
+            boolean refreshDisplays = ++displayTicks % 30 == 0;
+            for (var g : List.copyOf(graves.values())) refresh(g, false, refreshDisplays);
+        }, 1L, 20L);
+    }
+    void reload() {
+        var config = plugin.getConfig();
+        inventoryFallback = !"vanilla-drops".equalsIgnoreCase(config.getString("death-chests.fallback", "inventory"));
+        try {
+            date = DateTimeFormatter.ofPattern(config.getString("death-chests.timestamp", "dd/MM/yy HH:ss"))
+                           .withZone(clock.getZone());
+        } catch (IllegalArgumentException e) {
+            date = DateTimeFormatter.ofPattern("dd/MM/yy HH:ss").withZone(clock.getZone());
+        }
+        for (var g : List.copyOf(graves.values())) refresh(g, false, true);
+    }
+    void stop() {
+        if (task != null) task.cancel();
+        markers.stop();
+    }
+    boolean enabled() {
+        return plugin.getConfig().getBoolean("death-chests.enabled", true);
+    }
+    private void error(String action, Exception e) {
+        plugin.getLogger().severe(action + ": " + e);
+    }
+
+    private void index(DeathGrave g) {
+        var old = graves.put(g.id(), g);
+        if (old != null && old.site() != null && !old.site().equals(g.site())) unindex(old);
+        if (g.site() != null) regions.computeIfAbsent(Region.of(g.site()), k -> new HashSet<>()).add(g.id());
+    }
+    private void unindex(DeathGrave g) {
+        var key = Region.of(g.site());
+        var set = regions.get(key);
+        if (set != null) {
+            set.remove(g.id());
+            if (set.isEmpty()) regions.remove(key);
+        }
+    }
+    private void save(DeathGrave g) throws IOException {
+        store.save(g);
+        index(g);
+    }
+    private void forget(DeathGrave g) throws IOException {
+        store.delete(g.id());
+        graves.remove(g.id());
+        if (g.site() != null) unindex(g);
+    }
+    private static boolean owner(Player p, DeathGrave g) {
+        return p.getUniqueId().equals(g.owner());
+    }
+    private NamespacedKey receipt(DeathGrave g) {
+        return new NamespacedKey(plugin, "death_" + g.id());
+    }
+    private static Chunk chunk(World w, DeathGrave g) {
+        return g.site().chest(w, 0).getChunk();
+    }
+    private boolean handedOff(World world, DeathGrave g) {
+        return g.released() || chunk(world, g).getPersistentDataContainer().has(receipt(g), PersistentDataType.BYTE);
+    }
+    DeathGrave at(Block block) {
+        if (block == null) return null;
+        int x = block.getX(), y = block.getY(), z = block.getZ();
+        var ids = regions.get(new Region(block.getWorld().getUID(), x >> 4, z >> 4));
+        if (ids != null)
+            for (var id : ids) {
+                var g = graves.get(id);
+                if (g.site().storage(x, y, z) || g.site().sign(x, y, z)) return g;
+            }
+        return null;
+    }
+    /** The companion query never loads chunks, invokes another plugin, or changes the world. */
+    boolean intersects(World world, BoundingBox box) {
+        for (DeathGrave g : graves.values()) {
+            if (g.site() != null && g.site().world().equals(world.getUID()) && g.privateAt(clock.millis())
+                    && g.site().bounds().overlaps(box))
+                return true;
+        }
+        return false;
+    }
+    boolean deathContainer(Block block) {
+        if (block == null) return false;
+        var grave = at(block);
+        return grave != null && block.getY() == grave.site().y() && block.getState(false) instanceof Chest
+                && markers.owned(block, grave);
+    }
+    boolean protectedBlock(Block block) {
+        DeathGrave g = at(block);
+        if (g == null) return false;
+        if (g.privateAt(clock.millis())) return true;
+        if (handedOff(block.getWorld(), g)) return false;
+        // Make the contents ordinary native loot before the first explosion, piston, break or hopper at the deadline.
+        refresh(g, false, false);
+        var current = graves.get(g.id());
+        return current != null && current.site() != null && !handedOff(block.getWorld(), current);
+    }
+    Location location(PlayerDeathEvent event) {
+        var c = captures.get(event);
+        var g = c == null ? null : graves.get(c.id());
+        return g == null || g.site() == null ? null : g.site().chest(event.getEntity().getWorld(), 0).getLocation();
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void death(PlayerDeathEvent event) {
+        if (!enabled() || event.getKeepInventory() || event.getDrops().isEmpty()) return;
+        Player p = event.getEntity();
+        // Paper exposes kept items separately. A cooperating plugin can keep one of two identical pieces.
+        var drops =
+                event.getDrops().stream().filter(i -> event.getItemsToKeep().stream().noneMatch(k -> k == i)).toList();
+        var items = DeathItems.capture(drops, p.getInventory());
+        if (items.isEmpty()) return;
+        var line = plugin.deathEpitaph(event);
+        DeathGrave.Site site = null;
+        try {
+            site = sites.find(p, items.size());
+        } catch (RuntimeException e) {
+            error("Finding a death chest site", e);
+        }
+        if (site == null && !inventoryFallback) return;
+        long now = clock.millis();
+        var g = new DeathGrave(UUID.randomUUID(), p.getUniqueId(), p.getName(), now,
+                now + Duration.ofHours(72).toMillis(), date.format(Instant.ofEpochMilli(now)), line.cause(),
+                line.text(), site, items, null, false);
+        try {
+            save(g); // Escrow exact Paper item bytes before consuming even one event drop.
+        } catch (IOException | RuntimeException e) {
+            error("Saving death loot", e);
+            if (!inventoryFallback || !emergencyReturn(event, g)) return;
+            event.getDrops().clear();
+            return;
+        }
+        if (site != null) {
+            try {
+                markers.place(p.getWorld(), g);
+            } catch (RuntimeException failure) {
+                error("Placing death chest", failure);
+                try {
+                    if (!inventoryFallback) {
+                        forget(g);
+                        return;
+                    }
+                    save(g.change(null, items, null, false));
+                } catch (IOException e) {
+                    error("Updating saved death loot", e);
+                }
+            }
+        }
+        captures.put(event, new Capture(g.id(), null, false));
+        event.getDrops().clear();
+    }
+    private boolean emergencyReturn(PlayerDeathEvent event, DeathGrave g) {
+        var data = event.getEntity().getPersistentDataContainer();
+        String previous = data.get(emergency, PersistentDataType.STRING);
+        try {
+            List<DeathItems.Drop> all = new ArrayList<>(readEmergency(previous));
+            all.addAll(g.items());
+            writeEmergency(event.getEntity(), all);
+            captures.put(event, new Capture(g.id(), previous, true));
+            return true;
+        } catch (Exception e) {
+            error("Saving death loot in player data", e);
+            return false;
+        }
+    }
+    private List<DeathItems.Drop> readEmergency(String value) throws Exception {
+        if (value == null) return List.of();
+        var y = new YamlConfiguration();
+        y.loadFromString(value);
+        return DeathGraveStore.readItems(y, "return");
+    }
+    private void writeEmergency(Player p, List<DeathItems.Drop> items) {
+        var data = p.getPersistentDataContainer();
+        if (items.isEmpty()) {
+            data.remove(emergency);
+            return;
+        }
+        var y = new YamlConfiguration();
+        DeathGraveStore.writeItems(y, "return", items);
+        data.set(emergency, PersistentDataType.STRING, y.saveToString());
+    }
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void finalDeath(PlayerDeathEvent event) {
+        // Later HIGHEST listeners may revive the player or take ownership of inventory retention.
+        if (!event.isCancelled() && !event.getKeepInventory()) return;
+        var c = captures.remove(event);
+        if (c == null) return;
+        if (c.emergency()) {
+            var data = event.getEntity().getPersistentDataContainer();
+            if (c.previousEmergency() == null)
+                data.remove(emergency);
+            else
+                data.set(emergency, PersistentDataType.STRING, c.previousEmergency());
+        } else {
+            var g = graves.get(c.id());
+            try {
+                save(g.change(g.site(), List.of(), null, false));
+                finish(graves.get(g.id()));
+            } catch (IOException e) {
+                error("Withdrawing a cancelled death", e);
+            }
+        }
+    }
+
+    private void refresh(DeathGrave g, boolean diskChunk, boolean display) {
+        if (graves.get(g.id()) != g || g.site() == null) return;
+        World w = Bukkit.getWorld(g.site().world());
+        if (!g.site().loaded(w)) return;
+        try {
+            if (g.delivery() != null) {
+                Player recipient = Bukkit.getPlayer(g.delivery().player());
+                if (recipient != null)
+                    g = settle(g, recipient);
+                else {
+                    // At the public deadline a disconnected claimant's saved player data settles the same receipt.
+                    if (g.privateAt(clock.millis())) return;
+                    var offline = Bukkit.getOfflinePlayer(g.delivery().player());
+                    boolean received = g.delivery().receipt().toString().equals(
+                            offline.getPersistentDataContainer().get(receipt(g), PersistentDataType.STRING));
+                    g = completeDelivery(g, received);
+                }
+            }
+            if (handedOff(w, g)) {
+                // A receipt read from disk proves that vanilla saved both the item inventories and their receipt in
+                // this chunk.
+                if (diskChunk && !g.released()) {
+                    g = g.change(g.site(), g.items(), null, true);
+                    save(g);
+                }
+                if (markers.inventories(w, g).stream().allMatch(Inventory::isEmpty)) {
+                    finish(g);
+                    return;
+                }
+            } else if (g.items().isEmpty()) {
+                finish(g);
+                return;
+            } else if (!markers.intact(w, g)) {
+                returnToOwner(w, g);
+                return;
+            } else if (!g.privateAt(clock.millis())) {
+                release(w, g);
+                if (graves.get(g.id()) != g) return;
+            }
+            if (display) markers.display(w, g, handedOff(w, g));
+        } catch (IOException | RuntimeException e) {
+            error("Reconciling death chest " + g.id(), e);
+        }
+    }
+    private void returnToOwner(World w, DeathGrave g) throws IOException {
+        markers.clean(w, g, false);
+        save(g.change(null, g.items(), null, false));
+        Player p = Bukkit.getPlayer(g.owner());
+        if (p != null) soon(p);
+    }
+    private void release(World w, DeathGrave g) throws IOException {
+        List<Inventory> boxes = markers.inventories(w, g);
+        if (boxes.size() != g.site().boxes() || boxes.stream().anyMatch(b -> !b.isEmpty())) {
+            returnToOwner(w, g);
+            return;
+        }
+        // The inventories and this receipt share one chunk save. A restart before that save replays from escrow.
+        List<ItemStack[]> before = boxes.stream().map(Inventory::getContents).toList();
+        try {
+            int n = 0;
+            for (var drop : g.items()) {
+                boxes.get(n / 27).setItem(n % 27, drop.item().clone());
+                n++;
+            }
+            chunk(w, g).getPersistentDataContainer().set(receipt(g), PersistentDataType.BYTE, (byte) 1);
+        } catch (RuntimeException e) {
+            for (int i = 0; i < boxes.size(); i++) boxes.get(i).setContents(before.get(i));
+            throw e;
+        }
+    }
+    private void finish(DeathGrave g) throws IOException {
+        World w = g.site() == null ? null : Bukkit.getWorld(g.site().world());
+        if (g.site() != null) {
+            if (!g.site().loaded(w)) return;
+            markers.clean(w, g, handedOff(w, g));
+        }
+        forget(g);
+        if (w != null) chunk(w, g).getPersistentDataContainer().remove(receipt(g));
+    }
+    @EventHandler
+    public void load(ChunkLoadEvent e) {
+        for (var id : Set.copyOf(regions.getOrDefault(Region.of(e.getChunk()), Set.of())))
+            refresh(graves.get(id), true, true);
+    }
+    @EventHandler
+    public void unload(ChunkUnloadEvent e) {
+        for (var id : regions.getOrDefault(Region.of(e.getChunk()), Set.of())) markers.hide(id);
+    }
+    @EventHandler
+    public void providerStarted(org.bukkit.event.server.PluginEnableEvent e) {
+        providerChanged(e.getPlugin());
+    }
+    @EventHandler
+    public void providerStopped(org.bukkit.event.server.PluginDisableEvent e) {
+        providerChanged(e.getPlugin());
+    }
+    private void providerChanged(org.bukkit.plugin.Plugin other) {
+        if (other.getName().equals("DecentHolograms") && plugin.isEnabled())
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                for (var grave : List.copyOf(graves.values())) refresh(grave, false, true);
+            });
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void click(PlayerInteractEvent e) {
+        if (e.getAction() != org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK
+                || e.useInteractedBlock() == Event.Result.DENY)
+            return;
+        Block b = e.getClickedBlock();
+        DeathGrave g = at(b);
+        if (g == null || g.site() == null) return;
+        boolean sign = g.site().sign(b.getX(), b.getY(), b.getZ());
+        boolean ours = sign ? markers.owned(b, g)
+                            : markers.owned(b.getY() == g.site().y() ? b : b.getRelative(BlockFace.UP), g);
+        if (!ours) return;
+        e.setCancelled(true);
+        if (e.getHand() != EquipmentSlot.HAND || e.getPlayer().getGameMode() == GameMode.SPECTATOR) return;
+        Player p = e.getPlayer();
+        if (sign) {
+            PluginMessages.send(p, g.name() + " · " + g.date() + " · " + g.cause() + "\n" + g.message());
+            return;
+        }
+        if (!owner(p, g) && g.privateAt(clock.millis())) {
+            PluginMessages.send(p, "These belongings are reserved for " + g.name() + ".");
+            return;
+        }
+        if (!sites.mayClaim(p, g.site())) {
+            PluginMessages.send(p, "You do not have access to this container here.");
+            return;
+        }
+        try {
+            if (!g.privateAt(clock.millis())) {
+                refresh(g, false, false);
+                g = graves.get(g.id());
+                if (g != null && g.site() != null && handedOff(b.getWorld(), g)) takePublic(p, g);
+            } else if (g.delivery() == null || p.getUniqueId().equals(g.delivery().player()))
+                claim(p, g, true);
+        } catch (IOException | RuntimeException ex) {
+            error("Claiming death chest", ex);
+        }
+    }
+
+    private DeathGrave settle(DeathGrave g, Player p) throws IOException {
+        var pending = g.delivery();
+        if (pending == null) return g;
+        if (!p.getUniqueId().equals(pending.player()))
+            throw new IllegalStateException("Delivery belongs to another player");
+        var data = p.getPersistentDataContainer();
+        boolean received = pending.receipt().toString().equals(data.get(receipt(g), PersistentDataType.STRING));
+        if (received) p.saveData(); // Inventory and delivery receipt are persisted in the same player save.
+        var settled = completeDelivery(g, received);
+        data.remove(receipt(g));
+        return settled;
+    }
+    private DeathGrave completeDelivery(DeathGrave g, boolean received) throws IOException {
+        var settled = g.change(g.site(), received ? g.delivery().remaining() : g.items(), null, false);
+        save(settled);
+        return settled;
+    }
+    private void claim(Player p, DeathGrave g, boolean notify) throws IOException {
+        g = settle(g, p);
+        if (g.items().isEmpty()) {
+            finish(g);
+            return;
+        }
+        var transfer = DeathItems.plan(p.getInventory(), g.items(), owner(p, g));
+        if (transfer.moved() == 0) {
+            if (notify)
+                PluginMessages.send(p,
+                        g.site() == null ? "Make room and use /vps recover for your saved items."
+                                         : "Your inventory is full. Make room and right-click the death chest again.");
+            return;
+        }
+        var delivery = new DeathGrave.Delivery(p.getUniqueId(), UUID.randomUUID(), transfer.remaining());
+        g = g.change(g.site(), g.items(), delivery, false);
+        save(g);
+        var old = p.getInventory().getContents();
+        try {
+            p.getInventory().setContents(transfer.contents());
+            p.getPersistentDataContainer().set(receipt(g), PersistentDataType.STRING, delivery.receipt().toString());
+        } catch (RuntimeException e) {
+            p.getInventory().setContents(old);
+            p.getPersistentDataContainer().remove(receipt(g));
+            throw e;
+        }
+        g = settle(g, p);
+        if (g.site() != null) celebrate(p, g);
+        PluginMessages.send(p,
+                g.items().isEmpty()        ? "Your death items have been recovered."
+                        : g.site() == null ? "Recovered what fits. Make room and use /vps recover for the rest."
+                                           : "Recovered what fits. Right-click the chest again when you have room.");
+        if (g.items().isEmpty()) finish(g);
+    }
+    private void takePublic(Player p, DeathGrave g) throws IOException {
+        World w = p.getWorld();
+        var boxes = markers.inventories(w, g);
+        List<DeathItems.Drop> contents = new ArrayList<>();
+        var equipment = new ArrayList<>(g.items().stream().filter(d -> d.slot() >= 36).toList());
+        for (var box : boxes)
+            for (ItemStack item : box.getContents()) {
+                if (item == null || item.isEmpty()) continue;
+                var worn = equipment.stream().filter(d -> d.item().isSimilar(item)).findFirst().orElse(null);
+                if (worn != null) equipment.remove(worn);
+                contents.add(new DeathItems.Drop(item, worn == null ? -1 : worn.slot()));
+            }
+        var transfer = DeathItems.plan(p.getInventory(), contents, owner(p, g));
+        if (transfer.moved() == 0) {
+            PluginMessages.send(p, "There is no room to collect more items.");
+            return;
+        }
+        var old = p.getInventory().getContents();
+        var originals = boxes.stream().map(Inventory::getContents).toList();
+        try {
+            for (var box : boxes) box.clear();
+            int n = 0;
+            for (var drop : transfer.remaining()) {
+                boxes.get(n / 27).setItem(n % 27, drop.item());
+                n++;
+            }
+            p.getInventory().setContents(transfer.contents());
+        } catch (RuntimeException e) {
+            p.getInventory().setContents(old);
+            for (int i = 0; i < boxes.size(); i++) boxes.get(i).setContents(originals.get(i));
+            throw e;
+        }
+        celebrate(p, g);
+        PluginMessages.send(p, "Collected the available death chest items that fit.");
+        if (transfer.remaining().isEmpty()) finish(g);
+    }
+    private void celebrate(Player player, DeathGrave grave) {
+        var site = grave.site();
+        var at = new Location(player.getWorld(), site.x() + .5, site.y() + 1.1, site.z() + .5);
+        player.spawnParticle(Particle.HAPPY_VILLAGER, at, 16, .35, .25, .35, 0);
+        player.playSound(at, Sound.BLOCK_NOTE_BLOCK_CHIME, SoundCategory.PLAYERS, .65f, 1.0f);
+        for (int beat = 1; beat <= 2; beat++) {
+            float pitch = beat == 1 ? 1.26f : 1.5f;
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (player.isOnline() && player.getWorld().equals(at.getWorld()))
+                    player.playSound(at, Sound.BLOCK_NOTE_BLOCK_CHIME, SoundCategory.PLAYERS, .65f, pitch);
+            }, beat * 3L);
+        }
+    }
+    private void soon(Player p) {
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (p.isOnline() && !p.isDead()) recover(p, false);
+        });
+    }
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void join(PlayerJoinEvent e) {
+        soon(e.getPlayer());
+    }
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void respawn(PlayerRespawnEvent e) {
+        soon(e.getPlayer());
+    }
+    void recover(Player p, boolean command) {
+        if (p.isDead()) return;
+        boolean found = false;
+        try {
+            var playerData = p.getPersistentDataContainer();
+            String extra = playerData.get(emergency, PersistentDataType.STRING);
+            if (extra != null) {
+                found = true;
+                var plan = DeathItems.plan(p.getInventory(), readEmergency(extra), true);
+                var old = p.getInventory().getContents();
+                try {
+                    p.getInventory().setContents(plan.contents());
+                    writeEmergency(p, plan.remaining());
+                } catch (RuntimeException failure) {
+                    p.getInventory().setContents(old);
+                    playerData.set(emergency, PersistentDataType.STRING, extra);
+                    throw failure;
+                }
+                p.saveData();
+                PluginMessages.send(p,
+                        plan.remaining().isEmpty() ? "Recovered your saved death items."
+                                                   : "Make room and use /vps recover for the rest.");
+            }
+            for (var g : List.copyOf(graves.values())) {
+                if (g.delivery() != null && p.getUniqueId().equals(g.delivery().player())) {
+                    g = settle(g, p);
+                    if (g.items().isEmpty()) {
+                        finish(g);
+                        continue;
+                    }
+                }
+                if (!owner(p, g)) continue;
+                if (g.site() != null) {
+                    if (command) {
+                        var s = g.site();
+                        var world = Bukkit.getWorld(s.world());
+                        PluginMessages.send(p,
+                                "Death chest in " + (world == null ? s.world() : world.getName()) + " at " + s.x()
+                                        + ", " + s.y() + ", " + s.z() + ".");
+                        found = true;
+                    }
+                    continue;
+                }
+                found = true;
+                claim(p, g, true);
+            }
+            if (command && !found) PluginMessages.send(p, "You have no death items awaiting an inventory return.");
+        } catch (Exception e) {
+            error("Recovering death items for " + p.getName(), e);
+        }
+    }
+}

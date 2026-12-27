@@ -21,8 +21,9 @@ import java.util.Random;
 final class DeathMessages {
     private DeathMessages() {}
 
-    static void broadcast(FileConfiguration config, PlayerDeathEvent event, Random random) {
-        if (!config.getBoolean("death-messages.enabled", true)) return;
+    record Epitaph(String cause, String text) {}
+
+    static Epitaph select(FileConfiguration config, PlayerDeathEvent event, Random random) {
         Player player = event.getEntity();
         EntityDamageEvent last = player.getLastDamageCause();
         EntityDamageEvent.DamageCause cause = last == null ? null : last.getCause();
@@ -35,8 +36,21 @@ final class DeathMessages {
         String template = options.get(random.nextInt(options.size()));
         String killer = player.getKiller() == null ? "someone" : player.getKiller().getName();
         String text = template.replace("{player}", player.getName()).replace("{killer}", killer);
-        if (config.getBoolean("death-messages.replace-vanilla", true)) event.deathMessage(null);
-        Bukkit.broadcast(Component.text(text, NamedTextColor.GRAY));
+        String manner = cause == null ? event.getDamageSource().getDamageType().getKey().getKey() : cause.name();
+        if (key.equals("pvp")) manner = "PvP (" + killer + ")";
+        else if (key.equals("explosion")) manner = "Explosion";
+        else {
+            manner = manner.toLowerCase(Locale.ROOT).replace('_', ' ');
+            manner = Character.toUpperCase(manner.charAt(0)) + manner.substring(1);
+        }
+        return new Epitaph(manner, text);
+    }
+
+    static void broadcast(FileConfiguration config, PlayerDeathEvent event, Epitaph epitaph) {
+        if (!config.getBoolean("death-messages.enabled", true) || !event.getShowDeathMessages() || event.deathMessage() == null) return;
+        Component custom = Component.text(epitaph.text(), NamedTextColor.GRAY);
+        event.deathMessage(config.getBoolean("death-messages.replace-vanilla", true) ? custom
+                : event.deathMessage().append(Component.newline()).append(custom));
     }
 
     private static String category(Player player, EntityDamageEvent.DamageCause cause) {

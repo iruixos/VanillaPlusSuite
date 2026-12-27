@@ -4,6 +4,11 @@ import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.block.CauldronLevelChangeEvent;
+import org.bukkit.event.Cancellable;
+import java.util.*;
+import org.bukkit.Location;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
 import org.bukkit.GameMode;
@@ -38,6 +43,24 @@ import org.bukkit.scheduler.BukkitTask;
 final class StackableConsumables implements Listener {
     private final VanillaPlusSuite plugin;
     private BukkitTask task;
+    private final Map<Object, DirtyInventory> dirty = new LinkedHashMap<>();
+    private final Map<UUID, List<SnowUse>> snowUses = new HashMap<>();
+
+    private static final class DirtyInventory {
+        final Inventory inventory;
+        final BitSet slots = new BitSet();
+        boolean all;
+        DirtyInventory(Inventory inventory) { this.inventory = inventory; }
+    }
+    private static final class SnowUse {
+        final Block clicked;
+        final Block adjacent;
+        final EquipmentSlot hand;
+        Cancellable confirmation;
+        SnowUse(Block clicked, Block adjacent, EquipmentSlot hand) {
+            this.clicked = clicked; this.adjacent = adjacent; this.hand = hand;
+        }
+    }
 
     StackableConsumables(VanillaPlusSuite plugin) {
         this.plugin = plugin;
@@ -46,16 +69,15 @@ final class StackableConsumables implements Listener {
     void restart() {
         stop();
         if (!enabled()) return;
-        task = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                normalize(player.getInventory());
-                // Includes the currently open chest, barrel, anvil, etc.
-                if (player.getOpenInventory() != null) normalize(player.getOpenInventory().getTopInventory());
-            }
-        }, 20L, 40L);
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            queue(player.getInventory(), -1);
+            queue(player.getOpenInventory().getTopInventory(), -1);
+        }
     }
 
     void stop() {
+        dirty.clear();
+        snowUses.clear();
         if (task != null) {
             task.cancel();
             task = null;
@@ -155,37 +177,74 @@ final class StackableConsumables implements Listener {
         return updated;
     }
 
-    private void normalize(Inventory inventory) {
-        if (inventory == null || !enabled()) return;
-        for (int slot = 0; slot < inventory.getSize(); slot++) {
-            ItemStack item = inventory.getItem(slot);
-            ItemStack updated = prepare(item);
-            if (updated != item) inventory.setItem(slot, updated);
+    private void queue(Inventory inventory, int slot) {
+        if (!enabled() || inventory == null) return;
+        var holder = inventory.getHolder(false);
+        Object key;
+        if (inventory instanceof org.bukkit.inventory.PlayerInventory && holder instanceof Player player)
+            key = player.getUniqueId();
+        else if (holder instanceof org.bukkit.entity.minecart.StorageMinecart cart) key = cart.getUniqueId();
+        else if (holder instanceof org.bukkit.inventory.BlockInventoryHolder || holder instanceof org.bukkit.block.DoubleChest) {
+            Location location = inventory.getLocation();
+            if (location == null) return;
+            key = location;
+        } else return; // Plugin menus and recipe/result windows own their contents.
+        DirtyInventory work = dirty.computeIfAbsent(key, unused -> new DirtyInventory(inventory));
+        if (slot < 0) work.all = true;
+        else if (slot < inventory.getSize()) work.slots.set(slot);
+        if (task == null) task = Bukkit.getScheduler().runTask(plugin, this::flush);
+    }
+
+    private void flush() {
+        task = null;
+        int budget = 24;
+        while (enabled() && budget-- > 0 && !dirty.isEmpty()) {
+            var first = dirty.entrySet().iterator().next();
+            var key = first.getKey();
+            var work = first.getValue();
+            dirty.remove(key);
+            if (key instanceof Location loc && (!loc.isWorldLoaded()
+                    || !loc.getWorld().isChunkLoaded(loc.getBlockX() >> 4, loc.getBlockZ() >> 4))) continue;
+            if (work.inventory.getHolder(false) instanceof Player player && !player.isOnline()) continue;
+            if (work.all) work.slots.set(0, work.inventory.getSize());
+            for (int slot = work.slots.nextSetBit(0); slot >= 0; slot = work.slots.nextSetBit(slot + 1)) {
+                ItemStack old = work.inventory.getItem(slot);
+                ItemStack updated = prepare(old);
+                if (old != updated) work.inventory.setItem(slot, updated);
+            }
         }
+        if (!enabled()) dirty.clear();
+        if (!dirty.isEmpty() && task == null) task = Bukkit.getScheduler().runTask(plugin, this::flush);
     }
 
-    private void nextTick(Player player) {
-        Bukkit.getScheduler().runTask(plugin, () -> {
-            if (!player.isOnline() || !enabled()) return;
-            normalize(player.getInventory());
-            normalize(player.getOpenInventory().getTopInventory());
-        });
+    private void nextTick(Player player) { queue(player.getInventory(), -1); }
+
+    @EventHandler
+    public void onSlotChanged(io.papermc.paper.event.player.PlayerInventorySlotChangeEvent event) {
+        if (stackSize(event.getNewItemStack().getType()) <= 0) return;
+        var view = event.getPlayer().getOpenInventory();
+        int raw = event.getRawSlot();
+        if (raw >= 0 && raw < view.countSlots()) queue(view.getInventory(raw), event.getSlot());
     }
 
-    @EventHandler public void onJoin(PlayerJoinEvent event) {
-        nextTick(event.getPlayer());
+    @EventHandler public void onJoin(PlayerJoinEvent event) { nextTick(event.getPlayer()); }
+
+    @EventHandler(ignoreCancelled = true) public void onOpen(InventoryOpenEvent event) {
+        queue(event.getInventory(), -1);
     }
 
-    @EventHandler public void onOpen(InventoryOpenEvent event) {
-        if (event.getPlayer() instanceof Player player) nextTick(player);
+    @EventHandler(ignoreCancelled = true) public void onClick(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        // Transfers and hotbar swaps can affect several destination slots.
+        if (event.isShiftClick() || event.getClick().isKeyboardClick()
+                || event.getAction() == org.bukkit.event.inventory.InventoryAction.COLLECT_TO_CURSOR) {
+            nextTick(player);
+            queue(event.getView().getTopInventory(), -1);
+        } else queue(event.getClickedInventory(), event.getSlot());
     }
 
-    @EventHandler public void onClick(InventoryClickEvent event) {
-        if (event.getWhoClicked() instanceof Player player) nextTick(player);
-    }
-
-    @EventHandler public void onDrag(InventoryDragEvent event) {
-        if (event.getWhoClicked() instanceof Player player) nextTick(player);
+    @EventHandler(ignoreCancelled = true) public void onDrag(InventoryDragEvent event) {
+        for (int raw : event.getRawSlots()) queue(event.getView().getInventory(raw), event.getView().convertSlot(raw));
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
@@ -217,12 +276,8 @@ final class StackableConsumables implements Listener {
         // Never change event.setItem(): Bukkit keeps the original item in the
         // source inventory if an event changes its item, causing duplication.
         // Normalize both inventories after the vanilla transfer completes.
-        Inventory source = event.getSource();
-        Inventory destination = event.getDestination();
-        Bukkit.getScheduler().runTask(plugin, () -> {
-            normalize(source);
-            normalize(destination);
-        });
+        queue(event.getSource(), -1);
+        queue(event.getDestination(), -1);
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
@@ -259,7 +314,14 @@ final class StackableConsumables implements Listener {
         remainder.setAmount(updated.getAmount() - 1);
         final java.util.UUID playerId = player.getUniqueId();
 
+        SnowUse use = new SnowUse(clicked, adjacent, slot);
+        snowUses.computeIfAbsent(playerId, ignored -> new ArrayList<>()).add(use);
         Bukkit.getScheduler().runTask(plugin, () -> {
+            List<SnowUse> pending = snowUses.get(playerId);
+            if (pending == null || !pending.remove(use)) return;
+            if (pending.isEmpty()) snowUses.remove(playerId);
+            if (use.confirmation == null || use.confirmation.isCancelled()
+                    || use.confirmation instanceof BlockPlaceEvent placement && !placement.canBuild()) return;
             Player live = Bukkit.getPlayer(playerId);
             if (live == null || !live.isOnline() || !enabled()) return;
             // Only repair a COMPLETED placement. This also prevents adding
@@ -271,16 +333,14 @@ final class StackableConsumables implements Listener {
                     || (clickedBefore == Material.CAULDRON
                     && clicked.getType() == Material.POWDER_SNOW_CAULDRON);
             if (!placed) return;
-            if (slot == EquipmentSlot.HAND
-                    && live.getInventory().getHeldItemSlot() != originalSlot) return;
             ItemStack actual = slot == EquipmentSlot.HAND
-                    ? live.getInventory().getItemInMainHand()
+                    ? live.getInventory().getItem(originalSlot)
                     : live.getInventory().getItemInOffHand();
             // When vanilla has replaced the entire overstacked solid bucket
             // with ONE empty bucket, relocate that one real bucket to the
             // inventory and restore only the filled buckets that were lost.
-            if (actual.getType() != Material.BUCKET || actual.getAmount() != 1) return;
-            if (slot == EquipmentSlot.HAND) live.getInventory().setItemInMainHand(remainder);
+            if (actual == null || actual.getType() != Material.BUCKET || actual.getAmount() != 1) return;
+            if (slot == EquipmentSlot.HAND) live.getInventory().setItem(originalSlot, remainder);
             else live.getInventory().setItemInOffHand(remainder);
             for (ItemStack overflow : live.getInventory()
                     .addItem(new ItemStack(Material.BUCKET)).values()) {
@@ -290,6 +350,30 @@ final class StackableConsumables implements Listener {
         });
     }
 
+    private void confirmSnow(Player player, Block target, EquipmentSlot hand, Cancellable event) {
+        List<SnowUse> pending = snowUses.get(player.getUniqueId());
+        if (pending == null) return;
+        for (int i = pending.size() - 1; i >= 0; i--) {
+            SnowUse use = pending.get(i);
+            if ((hand == null || use.hand == hand) && (target.equals(use.clicked) || target.equals(use.adjacent))) {
+                use.confirmation = event;
+                return;
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void snowPlaced(BlockPlaceEvent event) {
+        if (event.canBuild() && event.getBlockPlaced().getType() == Material.POWDER_SNOW)
+            confirmSnow(event.getPlayer(), event.getBlockPlaced(), event.getHand(), event);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void snowCauldron(CauldronLevelChangeEvent event) {
+        if (event.getEntity() instanceof Player player && event.getNewState().getType() == Material.POWDER_SNOW_CAULDRON)
+            confirmSnow(player, event.getBlock(), null, event);
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEat(PlayerItemConsumeEvent event) {
         nextTick(event.getPlayer());
@@ -297,6 +381,7 @@ final class StackableConsumables implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEmpty(PlayerBucketEmptyEvent event) {
+        if (event.getBucket() == Material.POWDER_SNOW_BUCKET) confirmSnow(event.getPlayer(), event.getBlock(), event.getHand(), event);
         nextTick(event.getPlayer());
     }
 

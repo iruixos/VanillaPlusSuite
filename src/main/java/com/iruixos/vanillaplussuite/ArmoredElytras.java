@@ -1,7 +1,8 @@
 package com.iruixos.vanillaplussuite;
 
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -29,10 +30,12 @@ import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.io.BukkitObjectInputStream;
-import org.bukkit.util.io.BukkitObjectOutputStream;
+import java.io.ObjectInputFilter;
+import java.io.InvalidObjectException;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
+import java.util.Set;
+import java.util.Objects;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -80,7 +83,10 @@ public final class ArmoredElytras implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onDrop(PlayerDropItemEvent event) {
-        if (enabled()) recentDrops.put(event.getItemDrop().getUniqueId(), System.currentTimeMillis());
+        Item drop = event.getItemDrop();
+        Material type = drop.getItemStack().getType();
+        if (enabled() && (type == Material.ELYTRA || isChestplate(type)))
+            recentDrops.put(drop.getUniqueId(), System.currentTimeMillis());
     }
 
     private void processDrops() {
@@ -114,7 +120,8 @@ public final class ArmoredElytras implements Listener {
         if (firstStack.getType() != Material.ELYTRA && !isChestplate(firstStack.getType())) return;
         for (Item second : candidates) {
             if (first == second || !second.isValid() || first.getWorld() != second.getWorld()
-                    || first.getLocation().distanceSquared(second.getLocation()) > 2.25) continue;
+                    || !Objects.equals(first.getThrower(), second.getThrower())
+                    || !first.getLocation().getBlock().equals(second.getLocation().getBlock())) continue;
             ItemStack secondStack = second.getItemStack();
             Item elytraEntity = firstStack.getType() == Material.ELYTRA ? first : second;
             Item chestEntity = firstStack.getType() == Material.ELYTRA ? second : first;
@@ -160,10 +167,11 @@ public final class ArmoredElytras implements Listener {
                 if (level > current) meta.addEnchant(enchantment, level, true);
             });
         }
-        List<String> lore = meta.hasLore() ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
-        lore.add(ChatColor.GOLD + "Armored Elytra (" + friendlyName(chest.getType()) + ")");
-        lore.add(ChatColor.GRAY + "Drop onto a grindstone to separate");
-        meta.setLore(lore);
+        List<Component> originalLore = meta.lore();
+        List<Component> lore = originalLore == null ? new ArrayList<>() : new ArrayList<>(originalLore);
+        lore.add(Component.text("Armored Elytra (" + friendlyName(chest.getType()) + ")", NamedTextColor.GOLD));
+        lore.add(Component.text("Drop onto a grindstone to separate", NamedTextColor.GRAY));
+        meta.lore(lore);
         result.setItemMeta(meta);
         return result;
     }
@@ -172,16 +180,9 @@ public final class ArmoredElytras implements Listener {
         ItemStack stack = entity.getItemStack();
         if (!isCombined(stack)) return;
         try {
-            ItemMeta meta = stack.getItemMeta();
-            ItemStack elytra = decode(meta.getPersistentDataContainer().get(originalElytraKey, PersistentDataType.STRING));
-            ItemStack chest = decode(meta.getPersistentDataContainer().get(chestplateKey, PersistentDataType.STRING));
-            if (elytra.getType() != Material.ELYTRA || !isChestplate(chest.getType())) return;
-            // Carry forward durability used while flying with the combined item.
-            if (stack.getItemMeta() instanceof org.bukkit.inventory.meta.Damageable currentDamage
-                    && elytra.getItemMeta() instanceof org.bukkit.inventory.meta.Damageable originalDamage) {
-                originalDamage.setDamage(currentDamage.getDamage());
-                elytra.setItemMeta(originalDamage);
-            }
+            ItemStack[] originals = recoverOriginals(stack);
+            ItemStack elytra = originals[0];
+            ItemStack chest = originals[1];
             Location location = entity.getLocation().clone().add(0, .15, 0);
             World world = entity.getWorld();
             // The combined Elytra is unstackable; one input gives exactly two outputs.
@@ -355,6 +356,7 @@ public final class ArmoredElytras implements Listener {
             // Netherite items survive ordinary fire/lava; the Elytra is intentionally lost.
             location.getWorld().dropItem(location, chest).setPickupDelay(20);
         } catch (Exception ex) {
+            event.setCancelled(true); // Preserve a combined item whose originals could not be read.
             plugin.getLogger().warning("Could not recover netherite chestplate: " + ex.getMessage());
         }
     }
@@ -374,7 +376,7 @@ public final class ArmoredElytras implements Listener {
     }
 
     private static boolean isChestplate(Material type) {
-        return type == Material.LEATHER_CHESTPLATE || type == Material.CHAINMAIL_CHESTPLATE
+        return type == Material.COPPER_CHESTPLATE || type == Material.LEATHER_CHESTPLATE || type == Material.CHAINMAIL_CHESTPLATE
                 || type == Material.IRON_CHESTPLATE || type == Material.GOLDEN_CHESTPLATE
                 || type == Material.DIAMOND_CHESTPLATE || type == Material.NETHERITE_CHESTPLATE;
     }
@@ -382,6 +384,7 @@ public final class ArmoredElytras implements Listener {
     private static double armorValue(Material type) {
         return switch (type) {
             case LEATHER_CHESTPLATE -> 3;
+            case COPPER_CHESTPLATE -> 4;
             case CHAINMAIL_CHESTPLATE, GOLDEN_CHESTPLATE -> 5;
             case IRON_CHESTPLATE -> 6;
             case DIAMOND_CHESTPLATE, NETHERITE_CHESTPLATE -> 8;
@@ -402,22 +405,82 @@ public final class ArmoredElytras implements Listener {
         return Character.toUpperCase(name.charAt(0)) + name.substring(1);
     }
 
+    private static final String PAPER_FORMAT = "nbt1:";
+    static final int MAX_ITEM_BYTES = 150_000;
+    private static final int MAX_LEGACY_BASE64 = 2_000_000;
+
     private static String encode(ItemStack stack) throws IOException {
-        try (ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-             BukkitObjectOutputStream stream = new BukkitObjectOutputStream(bytes)) {
-            stream.writeObject(stack);
-            stream.flush();
-            return Base64.getEncoder().encodeToString(bytes.toByteArray());
+        return packPaperBytes(stack.serializeAsBytes());
+    }
+
+    static String packPaperBytes(byte[] encoded) throws IOException {
+        if (encoded.length > MAX_ITEM_BYTES) throw new IOException("Original item exceeds storage limit");
+        return PAPER_FORMAT + Base64.getEncoder().encodeToString(encoded);
+    }
+
+    static ItemStack decode(String data) throws IOException, ClassNotFoundException {
+        if (data == null) throw new IOException("Missing original item");
+        boolean modern = data.startsWith(PAPER_FORMAT);
+        String encoded = modern ? data.substring(PAPER_FORMAT.length()) : data;
+        if (encoded.length() > (modern ? (MAX_ITEM_BYTES + 2) / 3 * 4 : MAX_LEGACY_BASE64))
+            throw new IOException("Oversized original item");
+        byte[] bytes;
+        try { bytes = Base64.getDecoder().decode(encoded); }
+        catch (IllegalArgumentException invalid) { throw new IOException("Invalid original item encoding", invalid); }
+        if (modern) {
+            if (bytes.length > MAX_ITEM_BYTES) throw new IOException("Oversized original item");
+            try { return ItemStack.deserializeBytes(bytes); }
+            catch (RuntimeException invalid) { throw new IOException("Invalid original item data", invalid); }
+        }
+        // Old releases wrote a Bukkit serialization wrapper around a map. Limit both its
+        // object graph and allowed configuration aliases before Bukkit resolves that wrapper.
+        try (BukkitObjectInputStream stream = new BukkitObjectInputStream(new ByteArrayInputStream(bytes)) {
+            @Override protected Object resolveObject(Object object) throws IOException {
+                if (object != null && object.getClass().getName().equals("org.bukkit.util.io.Wrapper")) {
+                    try {
+                        var field = object.getClass().getDeclaredField("map");
+                        if (!field.trySetAccessible() || !(field.get(object) instanceof Map<?, ?> map)
+                                || !(map.get("==") instanceof String alias)
+                                || !Set.of("org.bukkit.inventory.ItemStack", "ItemStack", "ItemMeta",
+                                        "Color", "AttributeModifier", "Pattern").contains(alias))
+                            throw new InvalidObjectException("Unsupported legacy item wrapper");
+                    } catch (ReflectiveOperationException ex) {
+                        throw new IOException("Unsupported legacy wrapper", ex);
+                    }
+                }
+                return super.resolveObject(object);
+            }
+        }) {
+            stream.setObjectInputFilter(ArmoredElytras::filterLegacy);
+            Object value = stream.readObject();
+            if (!(value instanceof ItemStack stack)) throw new IOException("Invalid legacy item");
+            return stack;
         }
     }
 
-    private static ItemStack decode(String data) throws IOException, ClassNotFoundException {
-        if (data == null || data.length() > 200000) throw new IOException("Missing or oversized stored item");
-        try (BukkitObjectInputStream stream = new BukkitObjectInputStream(
-                new ByteArrayInputStream(Base64.getDecoder().decode(data)))) {
-            Object value = stream.readObject();
-            if (!(value instanceof ItemStack stack)) throw new IOException("Invalid stored item");
-            return stack;
-        }
+    static ObjectInputFilter.Status filterLegacy(ObjectInputFilter.FilterInfo info) {
+        if (info.depth() > 48 || info.references() > 40_000 || info.arrayLength() > 1_500_000)
+            return ObjectInputFilter.Status.REJECTED;
+        Class<?> type = info.serialClass();
+        if (type == null) return ObjectInputFilter.Status.UNDECIDED;
+        while (type.isArray()) type = type.getComponentType();
+        String name = type.getName();
+        boolean allowed = type.isPrimitive() || type == Object.class || type == String.class
+                || type == Number.class || type == Boolean.class || type == Byte.class || type == Short.class
+                || type == Integer.class || type == Long.class || type == Double.class || type == Float.class
+                || name.equals("org.bukkit.util.io.Wrapper")
+                // Bukkit substitutes the server's non-Serializable item/meta implementation
+                // after a checked Wrapper resolves. Such objects cannot be raw stream roots.
+                || (ItemStack.class.isAssignableFrom(type) || ItemMeta.class.isAssignableFrom(type))
+                    && !java.io.Serializable.class.isAssignableFrom(type)
+                || Set.of("java.util.ArrayList", "java.util.LinkedList", "java.util.HashMap",
+                        "java.util.LinkedHashMap", "java.util.Map$Entry", "java.util.CollSer",
+                        "java.util.ImmutableCollections$MapN","java.util.ImmutableCollections$Map1",
+                        "java.util.ImmutableCollections$ListN","java.util.ImmutableCollections$List12").contains(name)
+                || name.startsWith("com.google.common.collect.") &&
+                        (name.endsWith("ImmutableMap$SerializedForm") || name.endsWith("ImmutableList$SerializedForm")
+                        || name.endsWith("RegularImmutableMap") || name.endsWith("RegularImmutableList")
+                        || name.endsWith("SingletonImmutableList") || name.endsWith("SingletonImmutableBiMap"));
+        return allowed ? ObjectInputFilter.Status.ALLOWED : ObjectInputFilter.Status.REJECTED;
     }
 }

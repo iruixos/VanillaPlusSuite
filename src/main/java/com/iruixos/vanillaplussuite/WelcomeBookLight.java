@@ -4,267 +4,327 @@ import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockState;
-import org.bukkit.block.Shelf;
-import org.bukkit.block.Lectern;
 import org.bukkit.block.data.type.Light;
-import org.bukkit.configuration.file.YamlConfiguration;
-import org.bukkit.entity.Entity;
-import org.bukkit.entity.Item;
-import org.bukkit.entity.ItemDisplay;
-import org.bukkit.entity.ItemFrame;
-import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.world.ChunkLoadEvent;
-import org.bukkit.inventory.ItemStack;
+import org.bukkit.event.world.ChunkUnloadEvent;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitTask;
 
-import java.io.File;
 import java.io.IOException;
-import java.util.ArrayList;
+import java.lang.reflect.Method;
+import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-/**
- * Experimental actual block-light backend. LIGHT blocks are temporarily written into AIR only.
- * A write-ahead journal lets us clean up across unexpected shutdowns without force-loading chunks.
- * We never replace water, solid blocks, existing light blocks, or another plugin's changes.
- * This modifies world blocks temporarily; no packet-only light or third-party API is claimed.
- */
+import static com.iruixos.vanillaplussuite.BookLightJournal.Cell;
+
+/** Every world access is on the server thread. The writer only sees immutable coordinate snapshots. */
 final class WelcomeBookLight implements Listener {
-    private record Position(UUID world, int x, int y, int z) {
-        static Position of(Location location) {
-            return new Position(location.getWorld().getUID(), location.getBlockX(), location.getBlockY(), location.getBlockZ());
-        }
-        String serial() { return world + ":" + x + ":" + y + ":" + z; }
-        static Position parse(String line) {
-            String[] parts = line.split(":", 4);
-            if (parts.length != 4) return null;
-            try { return new Position(UUID.fromString(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3])); }
-            catch (IllegalArgumentException ignored) { return null; }
-        }
-    }
-
+    private static final String CONFIG = "welcome-book.dropped-book.dynamic-light.";
     private final VanillaPlusSuite plugin;
     private final WelcomeBook book;
-    private final File journalFile;
-    private final Set<Position> owned = new LinkedHashSet<>();
-    private final Set<Position> pendingRecovery = new LinkedHashSet<>();
+    private final BookLightJournal journal;
+    private final BookLightSources sources;
+    private final NamespacedKey markers;
+    private final ExecutorService writer = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r,"VanillaPlusSuite-book-light-journal"); t.setDaemon(true); return t;
+    });
+    private final Map<Cell,Integer> tracked = new HashMap<>();
+    private final Set<Cell> owned = new HashSet<>();
+    private final Set<Cell> recovery = new HashSet<>();
+    private Map<Cell,Integer> durable = Map.of(), writing = Map.of();
+    private Set<Cell> desiredNow = Set.of();
+    private volatile boolean stopping;
+    private CompletableFuture<Void> outstanding;
+    private record ChunkRef(java.util.UUID world,int x,int z) {}
+    private final ArrayDeque<ChunkRef> startupSweep = new ArrayDeque<>();
+    private boolean healthy, enabled, portalWarning;
+    private int level, limit, radius;
+    private long saves;
     private BukkitTask task;
-    private boolean warned;
+    private Plugin portalPlugin;
+    private Method portalInterior;
+    private Plugin guildPlugin;
+    private Method guildProtection;
+    private boolean guildWarning;
 
     WelcomeBookLight(VanillaPlusSuite plugin, WelcomeBook book) {
-        this.plugin = plugin;
-        this.book = book;
-        journalFile = new File(new File(plugin.getDataFolder(), "welcomebook"), "dynamic-light-recovery.yml");
+        this.plugin = plugin; this.book = book;
+        journal = new BookLightJournal(plugin.getDataFolder().toPath().resolve("welcomebook/dynamic-light-recovery.yml"));
+        markers = new NamespacedKey(plugin,"book_light_ownership");
+        sources = new BookLightSources(plugin,book);
     }
 
     void start() {
-        readJournal();
-        // Register before initial cleanup, to catch chunks that load after startup.
-        Bukkit.getPluginManager().registerEvents(this, plugin);
-        recoverLoaded();
+        Bukkit.getPluginManager().registerEvents(this,plugin);
+        Bukkit.getPluginManager().registerEvents(sources,plugin);
         reload();
     }
 
     void reload() {
-        if (task != null) { task.cancel(); task = null; }
-        restoreOwned();
-        if (!enabled()) return;
-        if (!warned) {
-            warned = true;
-            plugin.getLogger().warning("Welcome Book dynamic lighting uses temporary native LIGHT blocks in empty air. "
-                    + "World state is journaled for recovery; test with region plugins and keep backups.");
+        desiredNow=Set.of();
+        if (task != null) task.cancel();
+        level = Math.clamp(plugin.getConfig().getInt(CONFIG+"level",14),1,15);
+        limit = Math.clamp(plugin.getConfig().getInt(CONFIG+"max-sources",64),1,256);
+        radius = Math.clamp(plugin.getConfig().getInt(CONFIG+"search-radius",24),8,48);
+        if (!healthy) {
+            try {
+                durable = journal.read();
+                tracked.clear(); tracked.putAll(durable);
+                recovery.clear(); recovery.addAll(durable.keySet()); owned.clear(); healthy = true;
+            } catch (IOException error) { failed(error); return; }
         }
-        long ticks = Math.max(2, Math.min(40, plugin.getConfig().getLong(
-                "welcome-book.dropped-book.dynamic-light.update-interval-ticks", 4L)));
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 10L, ticks);
+        // An unloaded chunk can still own a light. Its chunk marker travels with the block save.
+        for (Cell pos : List.copyOf(tracked.keySet())) retire(pos);
+        enabled = book.active() && plugin.getConfig().getBoolean(CONFIG+"enabled",false);
+        sources.configure(enabled);
+        startupSweep.clear();
+        for (World world : Bukkit.getWorlds()) for (Chunk chunk : world.getLoadedChunks())
+            startupSweep.add(new ChunkRef(world.getUID(),chunk.getX(),chunk.getZ()));
+        long interval = Math.clamp(plugin.getConfig().getLong(CONFIG+"update-interval-ticks",4),2,40);
+        task = Bukkit.getScheduler().runTaskTimer(plugin,this::tick,1,interval);
     }
 
     void stop() {
-        if (task != null) { task.cancel(); task = null; }
-        restoreOwned();
+        stopping=true; desiredNow=Set.of();
+        if (task != null) task.cancel();
+        sources.configure(false);
+        if (healthy) {
+            finishWrite(true);
+            if (healthy) {
+                for (Cell cell : List.copyOf(tracked.keySet())) retire(cell);
+                submit(); finishWrite(true);
+            }
+        }
+        writer.shutdown();
     }
 
-    private boolean enabled() {
-        return book.active() && plugin.getConfig().getBoolean("welcome-book.dropped-book.dynamic-light.enabled", false);
-    }
-
-    private int level() {
-        return Math.max(1, Math.min(15, plugin.getConfig().getInt("welcome-book.dropped-book.dynamic-light.level", 14)));
-    }
-
-    private boolean option(String name, boolean fallback) {
-        return plugin.getConfig().getBoolean("welcome-book.dropped-book.dynamic-light." + name, fallback);
-    }
+    String status() { return (healthy ? (enabled ? "enabled" : "disabled") : "suspended (journal error)")
+            + ", active " + owned.size() + ", pending recovery " + recovery.size()
+            + ", committed writes " + saves + ", " + sources.status(); }
 
     private void tick() {
-        if (!enabled()) { restoreOwned(); return; }
-        Set<Position> desired = new LinkedHashSet<>();
-        int limit = Math.max(1, Math.min(256, plugin.getConfig().getInt(
-                "welcome-book.dropped-book.dynamic-light.max-sources", 64)));
-        int radius = Math.max(8, Math.min(48, plugin.getConfig().getInt(
-                "welcome-book.dropped-book.dynamic-light.search-radius", 24)));
-
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            if (desired.size() >= limit) break;
-            if (option("held", true) && (book.isOfficial(player.getInventory().getItemInMainHand())
-                    || book.isOfficial(player.getInventory().getItemInOffHand()))) {
-                addCandidate(desired, player.getLocation().add(0, 0.1, 0), limit);
-            }
-            for (Entity entity : player.getNearbyEntities(radius, radius, radius)) {
-                if (desired.size() >= limit) break;
-                if (option("dropped", true) && entity instanceof Item drop && book.isOfficial(drop.getItemStack()))
-                    addCandidate(desired, entity.getLocation(), limit);
-                else if (option("item-frames", true) && entity instanceof ItemFrame frame && book.isOfficial(frame.getItem()))
-                    addCandidate(desired, frame.getLocation(), limit);
-                else if (option("item-displays", true) && entity instanceof ItemDisplay display && book.isOfficial(display.getItemStack()))
-                    addCandidate(desired, display.getLocation(), limit);
-            }
-            if (option("shelves", true) && desired.size() < limit) {
-                World world = player.getWorld();
-                int cx = player.getLocation().getBlockX() >> 4, cz = player.getLocation().getBlockZ() >> 4;
-                int chunkRadius = (radius + 15) / 16;
-                for (int dx = -chunkRadius; dx <= chunkRadius && desired.size() < limit; dx++) {
-                    for (int dz = -chunkRadius; dz <= chunkRadius && desired.size() < limit; dz++) {
-                        if (!world.isChunkLoaded(cx + dx, cz + dz)) continue;
-                        Chunk chunk = world.getChunkAt(cx + dx, cz + dz);
-                        for (BlockState state : chunk.getTileEntities()) {
-                            if (desired.size() >= limit) break;
-                            if (option("lecterns", true) && state instanceof Lectern lectern
-                                    && book.isOfficial(lectern.getInventory().getItem(0))) {
-                                addCandidate(desired, lectern.getLocation().add(0.5, 1, 0.5), limit);
-                                continue;
-                            }
-                            if (!(state instanceof Shelf shelf)) continue;
-                            if (shelf.getLocation().distanceSquared(player.getLocation()) > radius * radius) continue;
-                            for (ItemStack item : shelf.getInventory().getContents()) {
-                                if (book.isOfficial(item)) {
-                                    addCandidate(desired, shelf.getLocation().add(0.5, 1, 0.5), limit);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        finishWrite(false);
+        if (!healthy) return;
+        for (int i=0; i<8 && !startupSweep.isEmpty(); i++) {
+            ChunkRef ref=startupSweep.remove(); World w=Bukkit.getWorld(ref.world());
+            if (w!=null && w.isChunkLoaded(ref.x(),ref.z())) recoverChunk(w.getChunkAt(ref.x(),ref.z()));
         }
-
-        // Remove stale lights before placing new ones; overlapping sources use one light block.
-        for (Position pos : new ArrayList<>(owned)) if (!desired.contains(pos)) {
-            owned.remove(pos);
-            // Keep the location journaled until the block is actually cleaned.
-            if (!restore(pos)) pendingRecovery.add(pos);
-            saveJournal();
+        Set<Cell> desired = new LinkedHashSet<>();
+        if (enabled) sources.collect(radius,loc -> {
+            if (desired.size() >= limit) return;
+            Cell base = at(loc);
+            if (available(base)) desired.add(base);
+            else {
+                Cell above = new Cell(base.world(),base.x(),base.y()+1,base.z());
+                if (available(above)) desired.add(above);
+            }
+        });
+        for (Cell cell : List.copyOf(tracked.keySet())) {
+            if (recovery.contains(cell)) continue; // deferred until that chunk is loaded
+            if (!desired.contains(cell) || tracked.get(cell) != level) retire(cell);
         }
-        for (Position pos : desired) {
-            if (owned.size() >= limit) break;
-            if (owned.contains(pos) || pendingRecovery.contains(pos)) continue;
-            Block block = loadedBlock(pos);
-            if (block == null || block.getType() != Material.AIR) continue;
-            // Write-ahead: persist the pending location BEFORE changing the world.
-            owned.add(pos);
-            if (!saveJournal()) {
-                owned.remove(pos);
-                break;
-            }
-            if (block.getType() == Material.AIR) {
-                Light data = (Light) Bukkit.createBlockData(Material.LIGHT);
-                data.setLevel(level());
-                block.setBlockData(data, false);
-            }
+        for (Cell cell : desired) if (!recovery.contains(cell)) tracked.putIfAbsent(cell,level);
+        desiredNow=desired;
+        applyReady();
+        submit();
+    }
+
+    private void applyReady() {
+        if (!healthy || !enabled || stopping) return;
+        for (Cell cell : desiredNow) {
+            if (recovery.contains(cell) || !Integer.valueOf(level).equals(tracked.get(cell))) continue;
+            if (owned.contains(cell) || !Integer.valueOf(level).equals(durable.get(cell))
+                    || (outstanding!=null && !Integer.valueOf(level).equals(writing.get(cell)))) continue;
+            Block b = block(cell);
+            if (b == null || b.getType()!=Material.AIR || excluded(b)) continue;
+            Light data = (Light)Bukkit.createBlockData(Material.LIGHT);
+            data.setLevel(level);
+            mark(b,level);
+            b.setBlockData(data,false);
+            owned.add(cell);
         }
     }
 
-    private void addCandidate(Set<Position> out, Location where, int limit) {
-        if (out.size() >= limit || where.getWorld() == null) return;
-        // Use empty air only; never replace water, foliage, solid blocks, or other light blocks.
-        Position primary = Position.of(where);
-        if (available(primary)) { out.add(primary); return; }
-        Position above = Position.of(where.clone().add(0, 1, 0));
-        if (available(above)) out.add(above);
+    private boolean available(Cell cell) {
+        if (recovery.contains(cell)) return false;
+        Block b = block(cell);
+        if (b == null || excluded(b)) return false;
+        if (owned.contains(cell)) return matches(b,level);
+        return b.getType() == Material.AIR;
     }
 
-    private boolean available(Position pos) {
-        if (owned.contains(pos)) return true;
-        if (pendingRecovery.contains(pos)) return false;
-        Block b = loadedBlock(pos);
-        return b != null && b.getType() == Material.AIR;
-    }
-
-    private Block loadedBlock(Position pos) {
-        World world = Bukkit.getWorld(pos.world());
-        if (world == null || pos.y() < world.getMinHeight() || pos.y() >= world.getMaxHeight()) return null;
-        if (!world.isChunkLoaded(pos.x() >> 4, pos.z() >> 4)) return null;
-        return world.getBlockAt(pos.x(), pos.y(), pos.z());
-    }
-
-    /** Restore only our own unoccupied LIGHT blocks. Never overwrite a later player edit. */
-    private boolean restore(Position pos) {
-        Block block = loadedBlock(pos);
-        if (block == null) return false;
-        if (block.getType() == Material.LIGHT) block.setType(Material.AIR, false);
+    private boolean excluded(Block b) {
+        if (inPortal(b)) return true;
+        Plugin current = Bukkit.getPluginManager().getPlugin("MarkAndMantle");
+        if (current != guildPlugin) {
+            guildPlugin = current;
+            guildWarning = false;
+            guildProtection = null;
+            if (current != null) try {
+                guildProtection = current.getClass().getMethod("hasProtectedBlocks", World.class, org.bukkit.util.BoundingBox.class);
+            } catch (ReflectiveOperationException | RuntimeException ignored) { }
+        }
+        if (current == null) return false;
+        if (current.isEnabled() && guildProtection != null) try {
+            return !Boolean.FALSE.equals(guildProtection.invoke(current, b.getWorld(), org.bukkit.util.BoundingBox.of(b)));
+        } catch (ReflectiveOperationException | RuntimeException ignored) { }
+        if (!guildWarning) {
+            guildWarning = true;
+            plugin.getLogger().warning("Book lights paused while the installed Mark & Mantle protection API is unavailable.");
+        }
         return true;
     }
 
-    private void restoreOwned() {
-        for (Position pos : new ArrayList<>(owned)) {
-            owned.remove(pos);
-            if (!restore(pos)) pendingRecovery.add(pos);
+    private boolean inPortal(Block b) {
+        Plugin current = Bukkit.getPluginManager().getPlugin("Nexora");
+        if (current != portalPlugin) {
+            portalPlugin = current; portalInterior = null; portalWarning = false;
+            if (current != null) try { portalInterior = current.getClass().getMethod("isGateInterior",Block.class); }
+            catch (NoSuchMethodException ignored) { }
         }
-        saveJournal();
+        if (current == null) return false;
+        if (current.isEnabled() && portalInterior != null) {
+            try { return !Boolean.FALSE.equals(portalInterior.invoke(current,b)); }
+            catch (ReflectiveOperationException | RuntimeException ignored) { }
+        }
+        if (!portalWarning) {
+            portalWarning = true;
+            plugin.getLogger().warning("Book lights paused while the installed Nexora gate-interior API is unavailable.");
+        }
+        return true;
     }
 
-    private void readJournal() {
-        pendingRecovery.clear();
-        YamlConfiguration yaml = YamlConfiguration.loadConfiguration(journalFile);
-        for (String encoded : yaml.getStringList("locations")) {
-            Position pos = Position.parse(encoded);
-            if (pos != null) pendingRecovery.add(pos);
-        }
+    private static Cell at(Location l) { return new Cell(l.getWorld().getUID(),l.getBlockX(),l.getBlockY(),l.getBlockZ()); }
+    private static Block block(Cell p) {
+        World w = Bukkit.getWorld(p.world());
+        if (w == null || p.y()<w.getMinHeight() || p.y()>=w.getMaxHeight() || !w.isChunkLoaded(p.x()>>4,p.z()>>4)) return null;
+        return w.getBlockAt(p.x(),p.y(),p.z());
     }
-
-    private void recoverLoaded() {
-        boolean changed = false;
-        for (Position pos : new ArrayList<>(pendingRecovery)) {
-            if (restore(pos)) { pendingRecovery.remove(pos); changed = true; }
-        }
-        if (changed) saveJournal();
+    private NamespacedKey cellKey(Block b) {
+        return new NamespacedKey(plugin,"b_"+(b.getX()&15)+"_"+b.getY()+"_"+(b.getZ()&15));
     }
-
-    @EventHandler public void onChunkLoad(ChunkLoadEvent event) {
-        // Deferred recovery only. The normal tick will discover new visible sources.
-        Chunk chunk = event.getChunk();
-        boolean changed = false;
-        for (Position pos : new ArrayList<>(pendingRecovery)) {
-            if (!pos.world().equals(chunk.getWorld().getUID()) || (pos.x() >> 4) != chunk.getX()
-                    || (pos.z() >> 4) != chunk.getZ()) continue;
-            if (restore(pos)) { pendingRecovery.remove(pos); changed = true; }
-        }
-        if (changed) saveJournal();
+    private PersistentDataContainer metadata(Chunk chunk) {
+        return chunk.getPersistentDataContainer().get(markers,PersistentDataType.TAG_CONTAINER);
     }
-
-    private boolean saveJournal() {
-        List<String> positions = new ArrayList<>();
-        for (Position pos : owned) positions.add(pos.serial());
-        for (Position pos : pendingRecovery) if (!owned.contains(pos)) positions.add(pos.serial());
-        YamlConfiguration yaml = new YamlConfiguration();
-        yaml.set("locations", positions);
-        try {
-            journalFile.getParentFile().mkdirs();
-            yaml.save(journalFile);
-            return true;
-        } catch (IOException error) {
-            // Fail closed: stop creating new block sources if safe recovery can't be persisted.
-            plugin.getLogger().severe("Unable to journal Welcome Book light blocks: " + error.getMessage());
-            if (task != null) { task.cancel(); task = null; }
-            return false;
+    private void mark(Block b, int value) {
+        PersistentDataContainer chunk = b.getChunk().getPersistentDataContainer();
+        PersistentDataContainer cells = chunk.get(markers,PersistentDataType.TAG_CONTAINER);
+        if (cells==null) {
+            if (value==0) return;
+            cells = chunk.getAdapterContext().newPersistentDataContainer();
         }
+        if (value==0) cells.remove(cellKey(b)); else cells.set(cellKey(b),PersistentDataType.INTEGER,value);
+        if (cells.isEmpty()) chunk.remove(markers); else chunk.set(markers,PersistentDataType.TAG_CONTAINER,cells);
+    }
+    private static boolean matches(Block b, int level) {
+        return b.getType()==Material.LIGHT && b.getBlockData() instanceof Light light && !light.isWaterlogged() && light.getLevel()==level;
+    }
+    private void retire(Cell cell) {
+        Integer expected = tracked.get(cell);
+        if (expected == null) return;
+        Block b = block(cell);
+        if (b == null) {
+            if (owned.remove(cell) || recovery.contains(cell)) recovery.add(cell);
+            else tracked.remove(cell); // pending intent whose block was never written
+            return;
+        }
+        PersistentDataContainer cells = metadata(b.getChunk());
+        Integer marked = cells==null ? null : cells.get(cellKey(b),PersistentDataType.INTEGER);
+        // Legacy journals recorded positions only. Limit cleanup to the operator's configured light level.
+        boolean legacy = expected==BookLightJournal.LEGACY_LEVEL;
+        if ((legacy || expected.equals(marked)) && matches(b,legacy ? level : expected)) b.setType(Material.AIR,false);
+        if (marked!=null) mark(b,0);
+        tracked.remove(cell); owned.remove(cell); recovery.remove(cell);
+    }
+    private void relinquish(Block b) {
+        Cell cell=at(b.getLocation());
+        if (!healthy || !tracked.containsKey(cell)) return;
+        mark(b,0); tracked.remove(cell); owned.remove(cell); recovery.remove(cell);
+    }
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true) public void place(BlockPlaceEvent e) { relinquish(e.getBlockPlaced()); }
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true) public void breakBlock(BlockBreakEvent e) { relinquish(e.getBlock()); }
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true) public void interact(PlayerInteractEvent e) {
+        // A player holding a LIGHT item can change the level by right-clicking.
+        if (e.getClickedBlock()!=null && e.getClickedBlock().getType()==Material.LIGHT && e.getItem()!=null
+                && e.getItem().getType()==Material.LIGHT && e.getAction().isRightClick()) relinquish(e.getClickedBlock());
+    }
+    @EventHandler public void unload(ChunkUnloadEvent e) {
+        Chunk c=e.getChunk();
+        for (Cell cell : List.copyOf(owned)) if (inside(cell,c)) { owned.remove(cell); recovery.add(cell); }
+    }
+    private static boolean inside(Cell p,Chunk c) {
+        return p.world().equals(c.getWorld().getUID()) && (p.x()>>4)==c.getX() && (p.z()>>4)==c.getZ();
+    }
+    @EventHandler public void load(ChunkLoadEvent e) { if (healthy) recoverChunk(e.getChunk()); }
+    private void recoverChunk(Chunk chunk) {
+        // The marker and LIGHT are saved in the same chunk. This also recovers a stale chunk snapshot
+        // written before a previous cleanup, even if the file journal has since retired the record.
+        PersistentDataContainer cells=metadata(chunk);
+        if (cells!=null) for (NamespacedKey key : cells.getKeys()) {
+            String[] parts=key.getKey().split("_");
+            if (parts.length!=4 || !parts[0].equals("b")) continue;
+            try {
+                int x=Integer.parseInt(parts[1]), y=Integer.parseInt(parts[2]), z=Integer.parseInt(parts[3]);
+                Integer saved=cells.get(key,PersistentDataType.INTEGER);
+                if (x<0 || x>15 || z<0 || z>15 || y<chunk.getWorld().getMinHeight() || y>=chunk.getWorld().getMaxHeight()
+                        || saved==null || saved<1 || saved>15) continue;
+                Cell cell=new Cell(chunk.getWorld().getUID(),(chunk.getX()<<4)+x,y,(chunk.getZ()<<4)+z);
+                if (!owned.contains(cell)) { tracked.put(cell,saved); recovery.add(cell); }
+            } catch (NumberFormatException ignored) { }
+        }
+        for (Cell p : List.copyOf(recovery)) if (inside(p,chunk)) retire(p);
+    }
+    private void submit() {
+        if (!healthy || outstanding!=null || tracked.equals(durable)) return;
+        Map<Cell,Integer> snapshot=Map.copyOf(tracked);
+        writing=snapshot;
+        outstanding=CompletableFuture.runAsync(()->{
+            try { journal.write(snapshot); }
+            catch(IOException e) { throw new CompletionException(e); }
+        },writer);
+        CompletableFuture<Void> submitted=outstanding;
+        submitted.whenComplete((ignored,error) -> {
+            if (stopping) return;
+            try {
+                Bukkit.getScheduler().runTask(plugin,() -> {
+                    if (outstanding!=submitted || stopping) return;
+                    finishWrite(false);
+                    applyReady();
+                });
+            } catch (org.bukkit.plugin.IllegalPluginAccessException disabled) {
+                // stop() also drains and observes the future during plugin disable.
+            }
+        });
+    }
+    private void finishWrite(boolean wait) {
+        if (outstanding==null || (!wait && !outstanding.isDone())) return;
+        try { outstanding.join(); durable=writing; saves++; }
+        catch (CompletionException e) { failed(e.getCause()); }
+        finally { outstanding=null; writing=Map.of(); }
+    }
+    private void failed(Throwable error) {
+        healthy=false; enabled=false; sources.configure(false);
+        if (task!=null) task.cancel();
+        plugin.getLogger().severe("Welcome Book lights suspended. Preserve dynamic-light-recovery.yml and its .last-good backup: "+error.getMessage());
     }
 }

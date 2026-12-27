@@ -26,7 +26,7 @@ import java.util.Set;
 final class PluginListDisplay implements Listener {
     private static final String PERMISSION = "bukkit.command.plugins";
     private static final Set<String> IN_HOUSE_NAMES = Set.of(
-            "duskweaver", "nexora", "reapwright", "vanillaplussuite", "waybridge");
+            "duskweaver", "markandmantle", "nexora", "reapwright", "vanillaplussuite", "waybridge");
     private static final TextColor PAPER_COLOR = TextColor.color(2, 136, 209);
     private static final TextColor BUKKIT_COLOR = TextColor.color(237, 129, 6);
     private static final int PLUGINS_PER_ROW = 10;

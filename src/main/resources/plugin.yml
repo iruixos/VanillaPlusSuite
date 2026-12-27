@@ -1,8 +1,8 @@
 name: VanillaPlusSuite
-version: 1.5.1
+version: 1.5.8
 main: com.iruixos.vanillaplussuite.VanillaPlusSuite
 api-version: '26.3'
-softdepend: [WayBridge]
+softdepend: [WayBridge, Nexora, WorldGuard, LWC, MarkAndMantle, DecentHolograms]
 author: iruixos
 website: https://help.iruixos.com
 description: Modular Vanilla+ quality-of-life suite.
@@ -12,11 +12,11 @@ commands:
     usage: /afk
     permission: vanillaplussuite.afk
   sign:
-    description: Format and customize the sign you are looking at (use /sign help)
+    description: Style the face of the sign you are looking at (use /sign help)
     usage: /sign help
   vps:
     description: VanillaPlusSuite administration
-    usage: /vps reload | /vps book help
+    usage: /vps reload | /vps book help | /vps recover
 permissions:
   vanillaplussuite.afk:
     default: true

@@ -41,6 +41,13 @@ import org.bukkit.configuration.ConfigurationSection;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import org.bukkit.entity.Entity;
+import org.bukkit.event.world.EntitiesLoadEvent;
+import org.bukkit.event.world.EntitiesUnloadEvent;
+import org.bukkit.event.world.ChunkUnloadEvent;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -57,6 +64,12 @@ final class WelcomeBook implements Listener {
     private final VanillaPlusSuite plugin;
     private final NamespacedKey identity;
     private final NamespacedKey droppedAt;
+    private final NamespacedKey bookRevision;
+    private final NamespacedKey glowOwned;
+    private String revision;
+    private boolean deliveryUsable;
+    private final Set<UUID> droppedBooks = new HashSet<>();
+    private final LinkedHashSet<Chunk> queuedChunks = new LinkedHashSet<>();
     private final File directory;
     private final File deliveryFile;
     private final Set<UUID> delivered = new HashSet<>();
@@ -67,7 +80,6 @@ final class WelcomeBook implements Listener {
     private BukkitTask cleanupTask;
     private WelcomeBookLight welcomeBookLight;
     private BukkitTask refreshTask;
-    private int refreshGeneration;
     private long refreshReplacements;
 
     /** A dedicated menu holder prevents users dragging or stealing its preview book. */
@@ -121,6 +133,7 @@ final class WelcomeBook implements Listener {
             PluginMessages.send(sender, "/vps book give <player> - Give an online player a copy.");
             PluginMessages.send(sender, "/vps book reload - Reload chapters and refresh issued copies.");
             PluginMessages.send(sender, "/vps book status - Show delivery and eligibility counts.");
+            PluginMessages.send(sender, "/vps book lightstatus - Show light sources, pending recovery and scan counters.");
             PluginMessages.send(sender, "/vps book backfill - Queue past players for delivery.");
         }
     }
@@ -132,6 +145,8 @@ final class WelcomeBook implements Listener {
         this.plugin = plugin;
         identity = new NamespacedKey(plugin, "welcome_book");
         droppedAt = new NamespacedKey(plugin, "welcome_book_dropped_at");
+        bookRevision = new NamespacedKey(plugin, "book_revision");
+        glowOwned = new NamespacedKey(plugin, "book_owned_glow");
         directory = new File(plugin.getDataFolder(), "welcomebook");
         deliveryFile = new File(directory, "deliveries.yml");
     }
@@ -145,10 +160,9 @@ final class WelcomeBook implements Listener {
         reload();
         welcomeBookLight = new WelcomeBookLight(plugin, this);
         welcomeBookLight.start();
-        if (!scanned && plugin.getConfig().getBoolean("welcome-book.existing-players.scan-on-first-startup", true)) {
-            backfill();
+        if (active() && deliveryUsable && !scanned && plugin.getConfig().getBoolean("welcome-book.existing-players.scan-on-first-startup", true)) {
             scanned = true;
-            persistDeliveryState();
+            backfill();
         }
         if (cleanupTask == null) cleanupTask = Bukkit.getScheduler().runTaskTimer(plugin, this::cleanupDroppedBooks, 100L, 100L);
         // Players already logged in when the plugin is enabled are eligible too.
@@ -163,11 +177,15 @@ final class WelcomeBook implements Listener {
         if (refreshTask != null) refreshTask.cancel();
         refreshTask = null;
         cleanupTask = null;
-        persistDeliveryState();
     }
 
     boolean reload() {
-        if (!plugin.getConfig().getBoolean("welcome-book.enabled", true)) { template = null; if (welcomeBookLight != null) welcomeBookLight.reload(); return true; }
+        if (!plugin.getConfig().getBoolean("welcome-book.enabled", true)) {
+            template = null;
+            if (welcomeBookLight != null) welcomeBookLight.reload();
+            scheduleRefresh(); // Undo owned visual state on previously issued drops.
+            return true;
+        }
         YamlConfiguration candidate = YamlConfiguration.loadConfiguration(new File(directory, MAIN_FILE));
         YamlConfiguration previous = configuration;
         try {
@@ -181,6 +199,7 @@ final class WelcomeBook implements Listener {
             // No deleted chapter content is lost: the backup is a rename, not a rewrite.
             archiveRemovedChapters(activeChapterIds);
             template = compiled;
+            revision = compiled.getItemMeta().getPersistentDataContainer().get(bookRevision, PersistentDataType.STRING);
             scheduleRefresh();
             if (welcomeBookLight != null) welcomeBookLight.reload();
             plugin.getLogger().info("Welcome Book compiled successfully (" + ((BookMeta) template.getItemMeta()).getPageCount() + " pages).");
@@ -434,6 +453,23 @@ final class WelcomeBook implements Listener {
         meta.lore(configuration.getStringList("lore").stream().map(s -> Component.text(s, NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false)).toList());
         meta.getPersistentDataContainer().set(identity, PersistentDataType.BYTE, (byte) 1);
         item.setItemMeta(meta);
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            var serializer = net.kyori.adventure.text.serializer.gson.GsonComponentSerializer.gson();
+            List<Component> rendered = new ArrayList<>();
+            rendered.add(meta.title());
+            rendered.add(meta.author());
+            rendered.addAll(meta.pages());
+            rendered.add(Component.empty()); // Separate the page and lore sequences.
+            if (meta.lore() != null) rendered.addAll(meta.lore());
+            for (Component component : rendered) {
+                digest.update(serializer.serialize(component).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                digest.update((byte) 0);
+            }
+            byte[] hash = digest.digest();
+            meta.getPersistentDataContainer().set(bookRevision, PersistentDataType.STRING, HexFormat.of().formatHex(hash));
+            item.setItemMeta(meta);
+        } catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
         return item;
     }
 
@@ -483,6 +519,7 @@ final class WelcomeBook implements Listener {
     /** Updates only PDC-identified official books; foreign/custom books remain untouched. */
     private ItemStack refreshed(ItemStack original) {
         if (!isOfficial(original) || template == null) return original;
+        if (Objects.equals(revision, original.getItemMeta().getPersistentDataContainer().get(bookRevision, PersistentDataType.STRING))) return original;
         ItemStack replacement = template.clone();
         replacement.setAmount(original.getAmount());
         return replacement;
@@ -495,8 +532,8 @@ final class WelcomeBook implements Listener {
             ItemStack old = inventory.getItem(slot);
             if (old == null) continue;
             if (isOfficial(old)) {
-                inventory.setItem(slot, refreshed(old));
-                changed++;
+                ItemStack updated = refreshed(old);
+                if (updated != old) { inventory.setItem(slot, updated); changed++; }
             } else if (old.hasItemMeta() && old.getItemMeta() instanceof BlockStateMeta blockMeta
                     && blockMeta.getBlockState() instanceof org.bukkit.block.ShulkerBox shulker) {
                 // Nested shulker content is restored to the inventory item without changing its outer metadata.
@@ -523,59 +560,62 @@ final class WelcomeBook implements Listener {
     }
 
     private int refreshChunk(Chunk chunk) {
-        if (template == null || !chunk.isLoaded()) return 0;
+        if (!chunk.isLoaded()) return 0;
         int changed = 0;
-        for (BlockState state : chunk.getTileEntities()) {
-            // Placed container inventories, including shulker boxes and double chests.
-            if (state instanceof Container container) changed += refreshInventory(container.getInventory());
-        }
-        for (org.bukkit.entity.Entity entity : chunk.getEntities()) {
-            if (entity instanceof Item drop && isOfficial(drop)) {
-                drop.setItemStack(refreshed(drop.getItemStack()));
-                changed++;
-            } else if (entity instanceof ItemFrame frame && isOfficial(frame.getItem())) {
-                frame.setItem(refreshed(frame.getItem()), false);
-                changed++;
+        if (active()) {
+            for (BlockState state : chunk.getTileEntities(false)) {
+                if (state instanceof Container container) changed += refreshInventory(container.getInventory());
+                else if (state instanceof org.bukkit.block.Lectern lectern) changed += refreshInventory(lectern.getInventory());
+                else if (state instanceof org.bukkit.block.Shelf shelf) changed += refreshInventory(shelf.getInventory());
             }
         }
+        if (chunk.isEntitiesLoaded()) for (Entity entity : chunk.getEntities()) changed += refreshEntity(entity);
         return changed;
     }
 
-    /** Snapshot loaded chunks, processing a bounded number each tick without loading unloaded chunks. */
+    private int refreshEntity(Entity entity) {
+        if (entity instanceof Item drop && isOfficial(drop)) {
+            reconcileDrop(drop);
+            if (!active()) return 0;
+            ItemStack old = drop.getItemStack(), updated = refreshed(old);
+            if (updated != old) { drop.setItemStack(updated); return 1; }
+        } else if (active() && entity instanceof ItemFrame frame && isOfficial(frame.getItem())) {
+            ItemStack old = frame.getItem(), updated = refreshed(old);
+            if (updated != old) { frame.setItem(updated,false); return 1; }
+        } else if (active() && entity instanceof org.bukkit.entity.ItemDisplay display && isOfficial(display.getItemStack())) {
+            ItemStack old = display.getItemStack(), updated = refreshed(old);
+            if (updated != old) { display.setItemStack(updated); return 1; }
+        }
+        return 0;
+    }
+
     private void scheduleRefresh() {
-        if (refreshTask != null) refreshTask.cancel();
-        refreshTask = null;
-        final int generation = ++refreshGeneration;
+        queuedChunks.clear();
         refreshReplacements = 0;
-        for (Player player : Bukkit.getOnlinePlayers()) refreshReplacements += refreshPlayer(player);
-        List<Chunk> chunks = new ArrayList<>();
-        for (org.bukkit.World world : Bukkit.getWorlds()) chunks.addAll(Arrays.asList(world.getLoadedChunks()));
-        Iterator<Chunk> iterator = chunks.iterator();
+        if (active()) for (Player player : Bukkit.getOnlinePlayers()) refreshReplacements += refreshPlayer(player);
+        for (var world : Bukkit.getWorlds()) Collections.addAll(queuedChunks, world.getLoadedChunks());
+        startRefresh();
+    }
+
+    private void startRefresh() {
+        if (refreshTask != null || queuedChunks.isEmpty()) return;
         refreshTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
-            if (generation != refreshGeneration || template == null) {
-                if (refreshTask != null) refreshTask.cancel();
-                refreshTask = null;
-                return;
-            }
-            int budget = 6;
-            while (budget-- > 0 && iterator.hasNext()) {
-                Chunk chunk = iterator.next();
-                if (chunk.isLoaded()) refreshReplacements += refreshChunk(chunk);
-            }
-            if (!iterator.hasNext()) {
-                if (refreshTask != null) refreshTask.cancel();
-                refreshTask = null;
-                plugin.getLogger().info("Welcome Book refresh completed: " + refreshReplacements
-                        + " official book locations updated in online inventories and loaded chunks."
-                        + " Offline players and unloaded chunks refresh when accessed.");
-            }
+            for (int i=0; i<6 && !queuedChunks.isEmpty(); i++)
+                refreshReplacements += refreshChunk(queuedChunks.removeFirst());
+            if (queuedChunks.isEmpty()) { refreshTask.cancel(); refreshTask=null; }
         }, 1L, 1L);
     }
 
     @EventHandler public void chunkLoaded(ChunkLoadEvent event) {
-        if (!active()) return;
-        Chunk chunk = event.getChunk();
-        Bukkit.getScheduler().runTask(plugin, () -> { if (chunk.isLoaded() && active()) refreshChunk(chunk); });
+        if (active()) { queuedChunks.add(event.getChunk()); startRefresh(); }
+    }
+
+    @EventHandler public void chunkUnloaded(ChunkUnloadEvent event) { queuedChunks.remove(event.getChunk()); }
+    @EventHandler public void entitiesLoaded(EntitiesLoadEvent event) {
+        for (Entity entity : event.getEntities()) refreshEntity(entity);
+    }
+    @EventHandler public void entitiesUnloaded(EntitiesUnloadEvent event) {
+        for (Entity entity : event.getEntities()) droppedBooks.remove(entity.getUniqueId());
     }
 
     @EventHandler(ignoreCancelled = true) public void inventoryOpened(InventoryOpenEvent event) {
@@ -583,16 +623,18 @@ final class WelcomeBook implements Listener {
         // Refresh storage lazily when opened, including inventories in chunks that were unloaded on reload.
         Bukkit.getScheduler().runTask(plugin, () -> {
             if (!active()) return;
-            int changed = refreshInventory(event.getInventory());
-            if (event.getPlayer() instanceof Player player) {
-                changed += refreshPlayer(player);
-                if (changed > 0) player.updateInventory();
-            }
+            if (event.getPlayer() instanceof Player player && player.isOnline()) refreshPlayer(player);
         });
     }
 
     private void loadDeliveryState() {
-        YamlConfiguration yaml = YamlConfiguration.loadConfiguration(deliveryFile);
+        YamlConfiguration yaml = new YamlConfiguration();
+        try { if (deliveryFile.exists()) yaml.load(deliveryFile); }
+        catch (Exception invalid) {
+            plugin.getLogger().severe("Welcome Book automatic delivery suspended: cannot read delivery history: " + invalid);
+            return;
+        }
+        deliveryUsable = true;
         scanned = yaml.getBoolean("initial-scan-complete", false);
         delivered.clear(); eligible.clear();
         for (String id : yaml.getStringList("delivered")) try { delivered.add(UUID.fromString(id)); } catch (IllegalArgumentException ignored) { }
@@ -600,20 +642,31 @@ final class WelcomeBook implements Listener {
     }
 
     private void persistDeliveryState() {
+        if (!deliveryUsable) return;
         directory.mkdirs();
         YamlConfiguration yaml = new YamlConfiguration();
         yaml.set("initial-scan-complete", scanned);
         yaml.set("delivered", delivered.stream().map(UUID::toString).sorted().toList());
         yaml.set("eligible", eligible.stream().map(UUID::toString).sorted().toList());
-        try { yaml.save(deliveryFile); }
-        catch (IOException error) { plugin.getLogger().severe("Unable to save Welcome Book delivery history: " + error.getMessage()); }
+        java.nio.file.Path temp = null;
+        try {
+            temp = Files.createTempFile(directory.toPath(), "deliveries-", ".tmp");
+            yaml.save(temp.toFile());
+            Files.move(temp, deliveryFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException error) {
+            deliveryUsable = false;
+            plugin.getLogger().severe("Automatic delivery suspended: unable to save Welcome Book history: " + error);
+        } finally {
+            if (temp != null) try { Files.deleteIfExists(temp); } catch (IOException ignored) {}
+        }
     }
 
     int backfill() {
+        if (!deliveryUsable) return 0;
         int total = 0;
         for (OfflinePlayer player : Bukkit.getOfflinePlayers()) {
             if (!player.hasPlayedBefore()) continue;
-            if (eligible.add(player.getUniqueId())) total++;
+            if (!delivered.contains(player.getUniqueId()) && eligible.add(player.getUniqueId())) total++;
         }
         persistDeliveryState();
         return total;
@@ -622,8 +675,9 @@ final class WelcomeBook implements Listener {
     @EventHandler public void join(PlayerJoinEvent event) {
         if (!active()) return;
         UUID id = event.getPlayer().getUniqueId();
-        if (plugin.getConfig().getBoolean("welcome-book.first-join.give-book", true)) eligible.add(id);
-        persistDeliveryState();
+        if (deliveryUsable && shouldQueueNew(event.getPlayer().hasPlayedBefore(),
+                plugin.getConfig().getBoolean("welcome-book.first-join.give-book", true), delivered.contains(id))
+                && eligible.add(id)) persistDeliveryState();
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (!event.getPlayer().isOnline()) return;
             if (active()) refreshPlayer(event.getPlayer());
@@ -631,10 +685,14 @@ final class WelcomeBook implements Listener {
         }, 20L);
     }
 
+    static boolean shouldQueueNew(boolean playedBefore, boolean giveFirstJoin, boolean alreadyDelivered) {
+        return !playedBefore && giveFirstJoin && !alreadyDelivered;
+    }
+
     private void deliverIfDue(Player player) {
-        if (!active() || !player.isOnline() || !eligible.contains(player.getUniqueId()) || delivered.contains(player.getUniqueId())) return;
-        if (!plugin.getConfig().getBoolean("welcome-book.first-join.give-book", true)) return;
+        if (!deliveryUsable || !active() || !player.isOnline() || !eligible.contains(player.getUniqueId()) || delivered.contains(player.getUniqueId())) return;
         if (give(player)) {
+            eligible.remove(player.getUniqueId());
             delivered.add(player.getUniqueId());
             persistDeliveryState();
             if (plugin.getConfig().getBoolean("welcome-book.first-join.open-automatically", false))
@@ -662,23 +720,40 @@ final class WelcomeBook implements Listener {
 
     @EventHandler(ignoreCancelled = true) public void spawn(ItemSpawnEvent event) {
         Item item = event.getEntity();
-        if (!isOfficial(item)) return;
-        if (template != null) item.setItemStack(refreshed(item.getItemStack()));
-        item.getPersistentDataContainer().set(droppedAt, PersistentDataType.LONG, System.currentTimeMillis());
-        item.setGlowing(plugin.getConfig().getBoolean("welcome-book.dropped-book.glowing-outline", true));
-        // Damage is handled by EntityDamageEvent so VOID remains destructive.
+        if (!active() || !isOfficial(item)) return;
+        refreshEntity(item);
+    }
+
+    private void reconcileDrop(Item item) {
+        var data = item.getPersistentDataContainer();
+        Byte owned = data.get(glowOwned, PersistentDataType.BYTE);
+        boolean timestamped = data.has(droppedAt);
+        boolean wasOurGlow = owned == null ? timestamped && item.isGlowing() : owned == 1;
+        if (!active()) {
+            if (wasOurGlow) item.setGlowing(false);
+            data.remove(glowOwned);
+            data.remove(droppedAt);
+            droppedBooks.remove(item.getUniqueId());
+            return;
+        }
+        if (!timestamped) data.set(droppedAt, PersistentDataType.LONG, System.currentTimeMillis());
+        droppedBooks.add(item.getUniqueId());
+        if (plugin.getConfig().getBoolean("welcome-book.dropped-book.glowing-outline", true)) {
+            if (!item.isGlowing()) { item.setGlowing(true); wasOurGlow = true; }
+        } else if (wasOurGlow) { item.setGlowing(false); wasOurGlow = false; }
+        data.set(glowOwned, PersistentDataType.BYTE, (byte)(wasOurGlow ? 1 : 0));
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void damage(EntityDamageEvent event) {
-        if (!(event.getEntity() instanceof Item item) || !isOfficial(item)) return;
+        if (!active() || !(event.getEntity() instanceof Item item) || !isOfficial(item)) return;
         if (!plugin.getConfig().getBoolean("welcome-book.dropped-book.damage-protection.enabled", true)) return;
         if (event.getCause() == EntityDamageEvent.DamageCause.VOID) return;
         event.setCancelled(true);
     }
 
     @EventHandler(ignoreCancelled = true) public void despawn(ItemDespawnEvent event) {
-        if (!isOfficial(event.getEntity())) return;
+        if (!active() || !isOfficial(event.getEntity())) return;
         long lifetime = lifetimeMillis();
         if (lifetime == 0L || System.currentTimeMillis() - dropTime(event.getEntity()) < lifetime) {
             event.setCancelled(true);
@@ -686,7 +761,7 @@ final class WelcomeBook implements Listener {
     }
 
     @EventHandler(ignoreCancelled = true) public void merge(ItemMergeEvent event) {
-        if (isOfficial(event.getEntity()) || isOfficial(event.getTarget())) event.setCancelled(true);
+        if (active() && (isOfficial(event.getEntity()) || isOfficial(event.getTarget()))) event.setCancelled(true);
     }
 
     private long dropTime(Item item) {
@@ -703,15 +778,13 @@ final class WelcomeBook implements Listener {
     }
 
     private void cleanupDroppedBooks() {
-        long lifetime = lifetimeMillis();
-        if (lifetime == 0L) return; // Never remove an official book by age.
-        long now = System.currentTimeMillis();
-        for (org.bukkit.World world : Bukkit.getWorlds()) {
-            for (Item item : world.getEntitiesByClass(Item.class)) {
-                if (!isOfficial(item)) continue;
-                if (now - dropTime(item) >= lifetime) item.remove();
-            }
-        }
+        if (!active()) { droppedBooks.clear(); return; }
+        long lifetime = lifetimeMillis(), now = System.currentTimeMillis();
+        droppedBooks.removeIf(id -> {
+            if (!(Bukkit.getEntity(id) instanceof Item item) || !item.isValid() || !isOfficial(item)) return true;
+            if (lifetime > 0 && now - dropTime(item) >= lifetime) { item.remove(); return true; }
+            return false;
+        });
     }
 
     void command(CommandSender sender, String[] args) {
@@ -740,8 +813,11 @@ final class WelcomeBook implements Listener {
             }
             case "reload" -> {
                 if (args.length != 2) { PluginMessages.send(sender, "Usage: /vps book reload"); return; }
-                plugin.reloadConfig();
                 PluginMessages.send(sender, reload() ? "Welcome Book configuration reloaded; issued copies are being refreshed." : "Book configuration invalid; check console. Existing book kept.");
+            }
+            case "lightstatus" -> {
+                if (args.length != 2) { PluginMessages.send(sender, "Usage: /vps book lightstatus"); return; }
+                PluginMessages.send(sender, welcomeBookLight.status());
             }
             case "status" -> {
                 if (args.length != 2) { PluginMessages.send(sender, "Usage: /vps book status"); return; }
@@ -770,7 +846,7 @@ final class WelcomeBook implements Listener {
             options.add("help");
             if (sender instanceof Player && (admin || plugin.getConfig().getBoolean("welcome-book.commands.allow-players", true))) options.add("open");
             if (admin) {
-                options.addAll(List.of("give", "reload", "status", "backfill"));
+                options.addAll(List.of("give", "reload", "status", "lightstatus", "backfill"));
                 if (sender instanceof Player) options.add("menu");
             }
             String prefix = args[1].toLowerCase(Locale.ROOT);

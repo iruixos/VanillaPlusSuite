@@ -69,6 +69,23 @@ grave-coordinates:
   send-on-respawn: true
   send-on-death: false
 
+# Owner-only for 72 real hours. Right-click the container or supporting glowstone to recover.
+# All storage starts as unwaxed copper and ages naturally. Copper golems skip death chests.
+# Additional copper chests hold overflow when an unclaimed grave becomes public.
+death-chests:
+  enabled: true
+  # hologram uses DecentHolograms when available and falls back to signs.
+  display: signs
+  # inventory returns items on respawn or rejoin. vanilla-drops leaves them at the death.
+  fallback: inventory
+  # Server time zone. HH:ss shows hours and seconds. Use HH:mm for hours and minutes.
+  timestamp: 'dd/MM/yy HH:ss'
+
+# When enabled, a spare Totem of Undying in the hotbar or main inventory can save a player.
+# Held totems take priority. The default uses Minecraft's normal hand requirement.
+inventory-totems:
+  enabled: false
+
 # -----------------------------------------------------------------------------
 # Tool Durability Warning
 # -----------------------------------------------------------------------------
@@ -90,7 +107,8 @@ sign-editing:
   allow-color-codes: true
   allow-format-codes: true
   allow-hex-colors: true
-  # /sign glow [dye_color|#RRGGBB] and /sign unglow affect the entire front face.
+  # /sign commands edit the face the player is looking at. Walk around to edit the other face.
+  # /sign glow [dye_color|#RRGGBB] and /sign unglow affect all four lines on that face.
   # Examples: /sign glow light_purple, /sign glow magenta, /sign glow #FFAAAA
   # Dye names select the glow outline colour without overwriting existing text styles.
   # Hex values select the nearest vanilla dye outline colour (not true RGB glow).
@@ -193,16 +211,15 @@ bee-colony-cooperation:
 # -----------------------------------------------------------------------------
 # Persistent Passive Animal Drops
 # Applies to freshly spawned animal products, not player-thrown items or death loot.
-# Animal attribution is proximity-based; unusual adjacent item spawns can match.
+# Uses the animal reported by the drop event. Compatible finite stacks retain the earliest expiry.
 # The timer is measured in real-world seconds, including unloaded intervals.
 # -----------------------------------------------------------------------------
 persistent-passive-drops:
   enabled: true
   chicken-eggs: true            # Eggs, blue eggs and brown eggs
-  armadillo-scutes: true        # Naturally shed scutes (near armadillos)
-  cat-morning-gifts: true       # Gift item types near tamed adult cats
-  panda-slimeballs: true        # Slimeballs near pandas
-  animal-detection-radius: 1.75
+  armadillo-scutes: true        # Naturally shed scutes (from armadillos)
+  cat-morning-gifts: true       # Gift items dropped by tamed cats
+  panda-slimeballs: true        # Slimeballs dropped by pandas
   lifetime-seconds: 1800        # Default: 30 minutes
   # WARNING: Indefinite drops can accumulate and cause server lag.
   # This overrides lifetime-seconds. Disabled by default.
@@ -318,6 +335,8 @@ welcome-book:
       level: 14
       update-interval-ticks: 4
       search-radius: 24
+      # Maximum loaded chunks inspected per update, shared by all players.
+      chunk-scan-budget: 3
       max-sources: 64
       held: true
       dropped: true

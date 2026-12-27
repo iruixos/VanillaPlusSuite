@@ -6,6 +6,8 @@ import org.bukkit.block.data.Ageable;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.type.Door;
 import org.bukkit.block.data.type.TrapDoor;
+import org.bukkit.block.sign.Side;
+import org.bukkit.block.sign.SignSide;
 import org.bukkit.command.*;
 import org.bukkit.entity.*;
 import org.bukkit.event.*;
@@ -34,7 +36,8 @@ import org.bukkit.ChatColor;
 import java.util.*;
 
 public final class VanillaPlusSuite extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
-    private final Map<UUID, Location> deaths = new HashMap<>();
+    private NamespacedKey graveKey;
+    private final Set<String> unavailableProtection = new HashSet<>();
     private final Map<String, Long> notices = new HashMap<>();
     private BukkitTask harvestTask;
     private final Map<Location, BukkitTask> ironDoorCloseTasks = new HashMap<>();
@@ -49,6 +52,8 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
     private StackableConsumables stackableConsumables;
     private WelcomeBook welcomeBook;
     private DeathMessagesConfig deathMessagesConfig;
+    private DeathChests deathChests;
+    private final Map<PlayerDeathEvent, DeathMessages.Epitaph> deathText = new WeakHashMap<>();
 
     @Override public void onEnable() {
         printStartupBanner();
@@ -62,9 +67,15 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
+        graveKey = new NamespacedKey(this, "pending_grave");
         signOwnerKey = new NamespacedKey(this, "sign_owner");
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getPluginManager().registerEvents(new PluginListDisplay(this), this);
+        getServer().getPluginManager().registerEvents(new InventoryTotems(this), this);
+        deathChests = new DeathChests(this, java.time.Clock.systemDefaultZone());
+        getServer().getPluginManager().registerEvents(deathChests, this);
+        getServer().getPluginManager().registerEvents(new DeathChestProtection(deathChests), this);
+        deathChests.start();
         Objects.requireNonNull(getCommand("vps")).setExecutor(this);
         Objects.requireNonNull(getCommand("vps")).setTabCompleter(this);
         Objects.requireNonNull(getCommand("sign")).setExecutor(this);
@@ -118,6 +129,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
     }
 
     @Override public void onDisable() {
+        if (deathChests != null) deathChests.stop();
         if (harvestTask != null) harvestTask.cancel();
         cancelAllIronDoorTimers();
         if (beeColony != null) beeColony.stop();
@@ -169,6 +181,10 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             return true;
         }
         if (command.getName().equalsIgnoreCase("sign")) return signCommand(sender, args);
+        if (args.length == 1 && args[0].equalsIgnoreCase("recover") && sender instanceof Player player) {
+            deathChests.recover(player, true);
+            return true;
+        }
         if (args.length >= 1 && args[0].equalsIgnoreCase("book")) {
             if (welcomeBook != null) welcomeBook.command(sender, args);
             return true;
@@ -182,9 +198,22 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
                 getLogger().severe("Death-message configuration reload failed: " + e.getMessage());
                 return true;
             }
-            reloadConfig(); startHarvestTask(); cancelAllIronDoorTimers(); if (beeColony != null) beeColony.restart(); if (afkDetection != null) afkDetection.restart(); if (armoredElytras != null) armoredElytras.restart(); if (persistentPassiveDrops != null) persistentPassiveDrops.restart(); if (mobSilencing != null) mobSilencing.restart(); if (stackableConsumables != null) stackableConsumables.restart(); if (welcomeBook != null) welcomeBook.reload(); PluginMessages.send(sender, "VanillaPlusSuite configuration reloaded."); return true;
+            reloadConfig();
+            startHarvestTask();
+            deathChests.reload();
+            cancelAllIronDoorTimers();
+            beeColony.restart();
+            afkDetection.restart();
+            armoredElytras.restart();
+            persistentPassiveDrops.restart();
+            mobSilencing.restart();
+            stackableConsumables.restart();
+            boolean bookReady = welcomeBook.reload();
+            PluginMessages.send(sender, bookReady ? "VanillaPlusSuite configuration reloaded."
+                    : "VanillaPlusSuite reloaded. The Welcome Book chapter configuration was rejected; check the console.");
+            return true;
         }
-        PluginMessages.send(sender, "Usage: /vps reload | /vps book"); return true;
+        PluginMessages.send(sender, "Usage: /vps reload | /vps book | /vps recover"); return true;
     }
     // Context-aware /sign completions. Suggestions mirror the permissions and
     // config checks made by signCommand; the command handler remains authoritative.
@@ -210,6 +239,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         if (command.getName().equalsIgnoreCase("vps")) {
             if (args.length == 1) {
                 List<String> options = new ArrayList<>();
+                if (sender instanceof Player) options.add("recover");
                 if (sender.hasPermission("vanillaplussuite.admin")) options.add("reload");
                 if (sender.hasPermission("vanillaplussuite.admin") || (sender instanceof Player && getConfig().getBoolean("welcome-book.commands.allow-players", true))) options.add("book");
                 return matchingCompletions(options, args[0]);
@@ -337,6 +367,28 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
 
     // Player-facing help is intentionally split into short, readable lines.
     // Keep this command reference aligned with the signCommand parser below.
+    private boolean allowsSignEdit(Player player, Block block) {
+        for (String provider : List.of("WorldGuard", "LWC")) {
+            Plugin installed = getServer().getPluginManager().getPlugin(provider);
+            if (installed == null) continue;
+            if (!installed.isEnabled()) return false;
+            try {
+                if (provider.equals("WorldGuard")) {
+                    if (!WorldGuardSigns.allows(player, block)) return false;
+                } else {
+                    Object lwc = installed.getClass().getMethod("getLWC").invoke(installed);
+                    Object protection = lwc.getClass().getMethod("findProtection", Location.class).invoke(lwc, block.getLocation());
+                    if (protection != null && !Boolean.TRUE.equals(lwc.getClass()
+                            .getMethod("canAccessProtection", Player.class, Block.class).invoke(lwc, player, block))) return false;
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                if (unavailableProtection.add(provider)) getLogger().warning("Sign edits blocked: " + provider + " check failed: " + error);
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void sendSignHelp(Player player) {
         PluginMessages.sendStyled(player, ChatColor.DARK_GRAY + "──────── " + ChatColor.GOLD
                 + "VanillaPlusSuite " + ChatColor.YELLOW + "Sign Commands"
@@ -362,8 +414,8 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign help"
                 + ChatColor.GRAY + " - Show this command list.");
         PluginMessages.sendStyled(player, ChatColor.DARK_GRAY + "[line] " + ChatColor.GRAY
-                + "is optional (1-4); omitted = all lines. Glow affects the whole front face.");
-        PluginMessages.sendStyled(player, ChatColor.DARK_GRAY + "Look at an unwaxed sign you own to edit it.");
+                + "is optional (1-4). Omit it to style all four lines. Glow affects the whole face.");
+        PluginMessages.sendStyled(player, ChatColor.DARK_GRAY + "Look at the face you want to edit on an unwaxed sign you own.");
     }
 
     private boolean signCommand(CommandSender sender, String[] args) {
@@ -454,6 +506,9 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         // WayBridge's immutable registered warp signs take precedence over
         // VanillaPlusSuite ownership and even its administrative override.
         if (!canModifyWithWayBridge(block, player, true)) return true;
+        if (!allowsSignEdit(player, block)) {
+            message(player, "Protection at this location does not allow you to edit the sign."); return true;
+        }
         if (sign.isWaxed()) { message(player, "This sign is waxed and cannot be edited."); return true; }
         // Fail closed on untracked signs to avoid bypassing protection plugins.
         String owner = sign.getPersistentDataContainer().get(signOwnerKey, PersistentDataType.STRING);
@@ -461,13 +516,14 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
                 && (owner == null || !owner.equals(player.getUniqueId().toString()))) {
             message(player, "Only the recorded sign owner may use this command. Existing untracked signs require an administrator."); return true;
         }
-        org.bukkit.block.sign.Side side = org.bukkit.block.sign.Side.FRONT;
-        org.bukkit.block.sign.SignSide signSide = sign.getSide(side);
+        Side side = sign.getInteractableSideFor(player);
+        SignSide signSide = sign.getSide(side);
+        String face = side.name().toLowerCase(Locale.ROOT);
         if (glowAction) {
             boolean enableGlow = action.equals("glow");
             boolean recolor = glowDye != null;
             if (signSide.isGlowingText() == enableGlow && !recolor) {
-                message(player, "This sign's front text is already " + (enableGlow ? "glowing." : "not glowing."));
+                message(player, "Glowing text is already " + (enableGlow ? "enabled" : "disabled") + " on the " + face + ".");
                 return true;
             }
             if (recolor) {
@@ -492,10 +548,9 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             }
             if (recolor) {
                 message(player, "Glowing outline set to " + glowDye.name().toLowerCase(Locale.ROOT)
-                        + " dye; existing text colours and formatting preserved.");
+                        + " on the " + face + " of this sign.");
             } else {
-                message(player, enableGlow ? "Glowing text enabled on the front of this sign."
-                        : "Glowing text disabled on the front of this sign.");
+                message(player, "Glowing text " + (enableGlow ? "enabled" : "disabled") + " on the " + face + " of this sign.");
             }
             return true;
         }
@@ -520,8 +575,12 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             }
             signSide.line(i, updated);
         }
-        sign.update(true, false);
-        message(player, "Sign " + action + " applied to " + (lineIndex == -1 ? "all lines" : "line " + (lineIndex + 1)) + ".");
+        if (sign.update(true, false)) {
+            message(player, "Sign " + action + " applied to " + (lineIndex == -1 ? "all lines" : "line " + (lineIndex + 1))
+                    + " on the " + face + ".");
+        } else {
+            message(player, "Could not update the sign.");
+        }
         return true;
     }
 
@@ -755,48 +814,103 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
     }
 
     @EventHandler(ignoreCancelled=true) public void onFrameRotate(PlayerInteractEntityEvent e) {
-        if (!on("item-frame-lock") || !getConfig().getBoolean("item-frame-lock.require-sneak-to-rotate",true)) return;
         if (!(e.getRightClicked() instanceof ItemFrame frame) || e.getPlayer().isSneaking()) return;
+        if (!on("item-frame-lock") || !getConfig().getBoolean("item-frame-lock.require-sneak-to-rotate",true)) return;
         if (!frame.getItem().getType().isAir()) e.setCancelled(true);
     }
     @EventHandler(ignoreCancelled=true) public void onFrameRemove(EntityDamageByEntityEvent e) {
-        if (!on("item-frame-lock") || !getConfig().getBoolean("item-frame-lock.require-sneak-to-remove",false)) return;
-        if (e.getEntity() instanceof ItemFrame && e.getDamager() instanceof Player p && !p.isSneaking()) e.setCancelled(true);
+        if (!(e.getEntity() instanceof ItemFrame) || !(e.getDamager() instanceof Player p) || p.isSneaking()) return;
+        if (on("item-frame-lock") && getConfig().getBoolean("item-frame-lock.require-sneak-to-remove",false)) e.setCancelled(true);
     }
-    @EventHandler public void onDeath(PlayerDeathEvent e) {
-        DeathMessages.broadcast(deathMessagesConfig.getConfig(), e, random);
-        if (!on("grave-coordinates")) return;
-        Player p=e.getEntity(); Location l=p.getLocation().clone(); deaths.put(p.getUniqueId(),l);
-        // Coordinates are sent privately after respawn, not on death.
+    /** Read on the Paper main thread. Consumers can distinguish a disabled service. */
+    public boolean isAfk(UUID uuid) {
+        return isAfkDetectionEnabled() && afkDetection.isAfk(uuid);
     }
-    @EventHandler public void onRespawn(PlayerRespawnEvent e) {
-        if (!on("grave-coordinates") || !getConfig().getBoolean("grave-coordinates.send-on-respawn",true)) return;
-        Location l=deaths.get(e.getPlayer().getUniqueId());
-        if(l!=null) Bukkit.getScheduler().runTask(this,()->sendDeath(e.getPlayer(),l));
+
+    public boolean isAfkDetectionEnabled() {
+        return afkDetection != null && afkDetection.isRunning();
     }
-    private void sendDeath(Player p, Location l) {
-        message(p,"Death location: " + l.getWorld().getName()+" | X: "+l.getBlockX()+" Y: "+l.getBlockY()+" Z: "+l.getBlockZ());
+
+    @EventHandler(priority=EventPriority.HIGH, ignoreCancelled=true)
+    public void onDeathMessage(PlayerDeathEvent event) {
+        var config = deathMessagesConfig.getConfig();
+        if (config.getBoolean("death-messages.enabled", true) && event.getShowDeathMessages() && event.deathMessage() != null)
+            DeathMessages.broadcast(config, event, deathEpitaph(event));
     }
-    @EventHandler(ignoreCancelled=true) public void onItemDamage(PlayerItemDamageEvent e) {
+
+    DeathMessages.Epitaph deathEpitaph(PlayerDeathEvent event) {
+        return deathText.computeIfAbsent(event, e -> DeathMessages.select(deathMessagesConfig.getConfig(), e, random));
+    }
+
+    /** Main-thread reservation query for companion editors. Does not load chunks or query other plugins. */
+    public boolean hasProtectedDeathChests(World world, org.bukkit.util.BoundingBox bounds) {
+        return !Bukkit.isPrimaryThread() || deathChests == null || deathChests.intersects(world, bounds);
+    }
+
+    @EventHandler(priority=EventPriority.MONITOR, ignoreCancelled=true)
+    public void rememberDeath(PlayerDeathEvent event) {
+        Player player = event.getEntity();
+        var data = player.getPersistentDataContainer();
+        if (!on("grave-coordinates") || !getConfig().getBoolean("grave-coordinates.send-on-respawn", true)) {
+            data.remove(graveKey);
+            return;
+        }
+        Location chest = deathChests.location(event);
+        Location location = chest != null ? chest : player.getLocation();
+        data.set(graveKey, PersistentDataType.STRING, location.getWorld().getName() + " | X: "
+                + location.getBlockX() + " Y: " + location.getBlockY() + " Z: " + location.getBlockZ());
+    }
+
+    @EventHandler(priority=EventPriority.MONITOR)
+    public void deliverGrave(PlayerRespawnEvent event) {
+        if (event.getRespawnReason() != PlayerRespawnEvent.RespawnReason.DEATH) return;
+        Player player = event.getPlayer();
+        var data = player.getPersistentDataContainer();
+        String text = data.get(graveKey, PersistentDataType.STRING);
+        if (text == null) return;
+        if (on("grave-coordinates") && getConfig().getBoolean("grave-coordinates.send-on-respawn", true))
+            message(player, "Death location: " + text);
+        data.remove(graveKey);
+    }
+
+    @EventHandler(priority=EventPriority.MONITOR, ignoreCancelled=true)
+    public void onItemDamage(PlayerItemDamageEvent e) {
         if (!on("tool-durability-warning")) return;
-        ItemStack item=e.getItem(); if (!(item.getItemMeta() instanceof Damageable d)) return;
-        int max=item.getType().getMaxDurability(); if(max<=0) return;
+        ItemStack item=e.getItem();
+        if (!(item.getItemMeta() instanceof Damageable d) || d.isUnbreakable() || e.getDamage() <= 0) return;
+        int max=d.hasMaxDamage() ? d.getMaxDamage() : item.getType().getMaxDurability();
+        if(max<=0) return;
         int remaining=max-d.getDamage()-e.getDamage();
         int threshold=Math.max(1,Math.min(99,getConfig().getInt("tool-durability-warning.threshold-percent",10)));
         if (remaining>0 && remaining*100.0/max<=threshold && cooldown("durability:"+e.getPlayer().getUniqueId()+":"+item.getType(),getConfig().getInt("tool-durability-warning.cooldown-seconds",45)))
             message(e.getPlayer(),"Low durability: "+item.getType().name().toLowerCase(Locale.ROOT).replace('_',' ')+" ("+remaining+"/"+max+").");
     }
+    @EventHandler(priority=EventPriority.MONITOR, ignoreCancelled=true)
+    public void recordSignOwner(SignChangeEvent event) {
+        if (!on("sign-editing") || !canModifyWithWayBridge(event.getBlock(), null, false)) return;
+        Block block = event.getBlock();
+        Material type = block.getType();
+        var side = event.getSide();
+        var lines = List.copyOf(event.lines());
+        UUID owner = event.getPlayer().getUniqueId();
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (event.isCancelled() || !block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
+                    || block.getType() != type || !(block.getState() instanceof Sign sign)
+                    || !sign.getSide(side).lines().equals(lines) || !canModifyWithWayBridge(block, null, false)) return;
+            var data = sign.getPersistentDataContainer();
+            if (data.has(signOwnerKey)) return;
+            data.set(signOwnerKey, PersistentDataType.STRING, owner.toString());
+            sign.update(false, false);
+        });
+    }
+
+    private static final LegacyComponentSerializer SIGN_TEXT = LegacyComponentSerializer.builder()
+            .character('§').hexColors().useUnusualXRepeatedCharacterHexFormat().build();
+
     @EventHandler(ignoreCancelled=true) public void onSign(SignChangeEvent e) {
         if (!on("sign-editing")) return;
         // Do not stamp/modify WayBridge-managed signs on sign-change events.
         if (!canModifyWithWayBridge(e.getBlock(), null, false)) return;
-        if (e.getBlock().getState() instanceof Sign sign) {
-            if (!sign.getPersistentDataContainer().has(signOwnerKey, PersistentDataType.STRING)) {
-                sign.getPersistentDataContainer().set(signOwnerKey, PersistentDataType.STRING,
-                        e.getPlayer().getUniqueId().toString());
-                sign.update(true, false);
-            }
-        }
         boolean colors = getConfig().getBoolean("sign-editing.allow-color-codes", true)
                 && e.getPlayer().hasPermission("vanillaplussuite.sign.color");
         boolean format = getConfig().getBoolean("sign-editing.allow-format-codes", false)
@@ -805,8 +919,10 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
                 && e.getPlayer().hasPermission("vanillaplussuite.sign.hex");
         if (!colors && !format && !hex) return;
         for (int i = 0; i < 4; i++) {
-            String line = e.getLine(i);
-            if (line == null || line.isEmpty()) continue;
+            Component original=e.line(i);
+            if (original == null) continue;
+            String line=SIGN_TEXT.serialize(original);
+            if (line.indexOf('&') < 0) continue;
             StringBuilder out = new StringBuilder();
             for (int j = 0; j < line.length(); j++) {
                 if (line.charAt(j) == '&') {
@@ -832,7 +948,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
                 }
                 out.append(line.charAt(j));
             }
-            e.line(i, LegacyComponentSerializer.legacySection().deserialize(out.toString()));
+            if (!line.contentEquals(out)) e.line(i, SIGN_TEXT.deserialize(out.toString()));
         }
     }
 }

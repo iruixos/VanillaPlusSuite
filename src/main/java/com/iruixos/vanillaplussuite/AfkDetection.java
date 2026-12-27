@@ -124,6 +124,8 @@ final class AfkDetection implements Listener {
         return Math.max(0L, steps.get(Math.min(useCount, steps.size()) - 1));
     }
 
+    boolean isAfk(UUID id) { return afk.contains(id); }
+
     boolean isRunning() { return checkTask != null; }
 
     private boolean enabled(String setting) {
