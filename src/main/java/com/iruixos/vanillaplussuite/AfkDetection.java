@@ -4,7 +4,6 @@ import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.Input;
 import org.bukkit.entity.Player;
@@ -164,22 +163,16 @@ final class AfkDetection implements Listener {
         return result == null ? fallback : result;
     }
 
-    private ChatColor legacyColor(String key, ChatColor fallback) {
-        try {
-            var configured = ChatColor.valueOf(plugin.getConfig().getString("afk-detection.display." + key, "").toUpperCase(Locale.ROOT));
-            return configured.isColor() ? configured : fallback;
-        }
-        catch (IllegalArgumentException ex) { return fallback; }
-    }
-
     private void setAfk(Player player) {
         UUID uuid = player.getUniqueId();
         if (!afk.add(uuid)) return;
         String marker = plugin.getConfig().getString("afk-detection.display.marker", "[AFK]");
+        NamedTextColor nameColor = color("name-color", NamedTextColor.DARK_GRAY);
+        Component label = Component.text(marker, color("marker-color", NamedTextColor.YELLOW));
+        boolean before = prefix();
         if (plugin.getConfig().getBoolean("afk-detection.display.tab-list", true)) {
-            Component name = Component.text(player.getName(), color("name-color", NamedTextColor.DARK_GRAY));
-            Component label = Component.text(marker, color("marker-color", NamedTextColor.YELLOW));
-            Component applied = prefix() ? label.append(Component.space()).append(name) : name.append(Component.space()).append(label);
+            Component name = Component.text(player.getName(), nameColor);
+            Component applied = before ? label.append(Component.space()).append(name) : name.append(Component.space()).append(label);
             tabNames.put(uuid, new TabName(player.playerListName(), applied));
             player.playerListName(applied);
         }
@@ -189,10 +182,9 @@ final class AfkDetection implements Listener {
             String teamName = "vpsafk" + uuid.toString().replace("-", "").substring(0, 10);
             if (board.getEntryTeam(player.getName()) == null && board.getTeam(teamName) == null) {
                 Team team = board.registerNewTeam(teamName);
-                team.setColor(legacyColor("name-color", ChatColor.DARK_GRAY));
-                String label = legacyColor("marker-color", ChatColor.YELLOW) + marker;
-                if (prefix()) team.setPrefix(label + " " + legacyColor("name-color", ChatColor.DARK_GRAY));
-                else team.setSuffix(" " + label);
+                team.color(nameColor);
+                if (before) team.prefix(label.append(Component.space()));
+                else team.suffix(Component.space().append(label));
                 team.addEntry(player.getName());
                 ownedTeams.put(uuid, new OwnedTeam(board, teamName, team, player.getName()));
             }
@@ -218,13 +210,13 @@ final class AfkDetection implements Listener {
     }
 
     private String formatMessage(String format, Player player) {
-        return ChatColor.translateAlternateColorCodes('&', format.replace("{player}", player.getName()));
+        return format.replace("{player}", player.getName());
     }
 
     private void announce(Player player, String toggle, String path, String fallback) {
         if (!plugin.getConfig().getBoolean("afk-detection.messages." + toggle, true)) return;
         String format = plugin.getConfig().getString("afk-detection.messages." + path, fallback);
-        Bukkit.broadcastMessage(PluginMessages.format(formatMessage(format, player)));
+        Bukkit.broadcast(PluginMessages.format(formatMessage(format, player)));
     }
 
     @EventHandler public void onJoin(PlayerJoinEvent event) {

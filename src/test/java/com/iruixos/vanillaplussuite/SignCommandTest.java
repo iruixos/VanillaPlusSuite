@@ -2,6 +2,7 @@ package com.iruixos.vanillaplussuite;
 
 import java.util.UUID;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -39,6 +40,11 @@ class SignCommandTest {
     private final PluginManager plugins = mock(PluginManager.class);
     private final PersistentDataContainer data = mock(PersistentDataContainer.class);
     private final NamespacedKey ownerKey = new NamespacedKey("vanillaplussuite", "sign_owner");
+
+    private void expectMessage(String body) {
+        verify(player).sendMessage(argThat((Component message) ->
+                PlainTextComponentSerializer.plainText().serialize(message).contains(body)));
+    }
 
     @BeforeEach void setUp() throws ReflectiveOperationException {
         var ownerField = VanillaPlusSuite.class.getDeclaredField("signOwnerKey");
@@ -115,17 +121,17 @@ class SignCommandTest {
         when(viewed.line(anyInt())).thenReturn(styled);
         when(viewed.line(0)).thenReturn(plain);
         run("glow");
-        verify(player).sendMessage(contains("enabled on the " + label));
+        expectMessage("enabled on the " + label);
         when(viewed.isGlowingText()).thenReturn(true);
         run("glow");
-        verify(player).sendMessage(contains("already enabled on the " + label));
+        expectMessage("already enabled on the " + label);
         run("glow", "light_purple");
         verify(viewed).setColor(DyeColor.MAGENTA);
         verify(viewed).line(0, plain.color(TextColor.color(0)));
         verify(viewed, never()).line(intThat(i -> i != 0), any());
         run("unglow");
         verify(viewed).setGlowingText(false);
-        verify(player).sendMessage(contains("disabled on the " + label));
+        expectMessage("disabled on the " + label);
         verifyNoInteractions(side == Side.FRONT ? back : front);
         verify(sign, times(3)).update(false, false);
     }
@@ -134,18 +140,18 @@ class SignCommandTest {
         when(sign.getInteractableSideFor(player)).thenReturn(Side.BACK);
         when(data.get(ownerKey, PersistentDataType.STRING)).thenReturn(UUID.randomUUID().toString());
         run("glow");
-        verify(player).sendMessage(contains("Only the recorded sign owner"));
+        expectMessage("Only the recorded sign owner");
         when(player.hasPermission("vanillaplussuite.sign.admin")).thenReturn(true);
         when(sign.isWaxed()).thenReturn(true);
         run("glow");
-        verify(player).sendMessage(contains("waxed"));
+        expectMessage("waxed");
         when(sign.isWaxed()).thenReturn(false);
         RegisteredSigns registered = mock(RegisteredSigns.class);
         when(registered.isEnabled()).thenReturn(true);
         when(registered.isRegisteredSign(target)).thenReturn(true);
         when(plugins.getPlugin("WayBridge")).thenReturn(registered);
         run("glow");
-        verify(player).sendMessage(contains("managed by WayBridge"));
+        expectMessage("managed by WayBridge");
         verifyNoInteractions(front, back);
         verify(sign, never()).update(anyBoolean(), anyBoolean());
     }
@@ -169,7 +175,7 @@ class SignCommandTest {
         when(sign.getInteractableSideFor(player)).thenReturn(Side.FRONT);
         when(sign.update(false, false)).thenReturn(false);
         run("glow");
-        verify(player).sendMessage(contains("Could not update the sign"));
+        expectMessage("Could not update the sign");
         verify(sign, never()).update(eq(true), anyBoolean());
     }
 
@@ -177,7 +183,7 @@ class SignCommandTest {
         when(player.hasPermission("vanillaplussuite.sign.admin")).thenReturn(true);
         when(plugins.getPlugin("LWC")).thenReturn(mock(Plugin.class));
         run("glow");
-        verify(player).sendMessage(contains("Protection at this location"));
+        expectMessage("Protection at this location");
         verifyNoInteractions(front, back);
         verify(sign, never()).update(anyBoolean(), anyBoolean());
     }

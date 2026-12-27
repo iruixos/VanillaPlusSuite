@@ -30,7 +30,6 @@ import org.bukkit.plugin.Plugin;
 import java.lang.reflect.Method;
 import java.lang.reflect.InvocationTargetException;
 import org.bukkit.scheduler.BukkitTask;
-import org.bukkit.ChatColor;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -398,33 +397,23 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         return true;
     }
 
+    private static final List<Component> SIGN_HELP = List.of(
+            "&8──────── &6VanillaPlusSuite &eSign Commands&8 ────────",
+            "&e/sign color <color> [line]&7 - Set a named or hex text colour.",
+            "&7  Examples: &f/sign color red&8 | &f/sign color #FF69B4 2",
+            "&e/sign bold [line]&7 - Toggle bold text.",
+            "&e/sign italic [line]&7 - Toggle italic text.",
+            "&e/sign reset [line]&7 - Reset text styling.",
+            "&e/sign glow [color]&7 - Enable glow, optionally set outline dye.",
+            "&7  Examples: &f/sign glow light_purple&8 | &f/sign glow #FFAAAA",
+            "&e/sign unglow&7 - Disable glowing text.",
+            "&e/sign help&7 - Show this command list.",
+            "&8[line] &7is optional (1-4). Omit it to style all four lines. Glow affects the whole face.",
+            "&8Look at the face you want to edit on an unwaxed sign you own."
+    ).stream().map(PluginMessages::format).toList();
+
     private void sendSignHelp(Player player) {
-        PluginMessages.sendStyled(player, ChatColor.DARK_GRAY + "──────── " + ChatColor.GOLD
-                + "VanillaPlusSuite " + ChatColor.YELLOW + "Sign Commands"
-                + ChatColor.DARK_GRAY + " ────────");
-        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign color <color> [line]"
-                + ChatColor.GRAY + " - Set a named or hex text colour.");
-        PluginMessages.sendStyled(player, ChatColor.GRAY + "  Examples: " + ChatColor.WHITE
-                + "/sign color red" + ChatColor.DARK_GRAY + " | " + ChatColor.WHITE
-                + "/sign color #FF69B4 2");
-        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign bold [line]"
-                + ChatColor.GRAY + " - Toggle bold text.");
-        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign italic [line]"
-                + ChatColor.GRAY + " - Toggle italic text.");
-        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign reset [line]"
-                + ChatColor.GRAY + " - Reset text styling.");
-        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign glow [color]"
-                + ChatColor.GRAY + " - Enable glow, optionally set outline dye.");
-        PluginMessages.sendStyled(player, ChatColor.GRAY + "  Examples: " + ChatColor.WHITE
-                + "/sign glow light_purple" + ChatColor.DARK_GRAY + " | "
-                + ChatColor.WHITE + "/sign glow #FFAAAA");
-        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign unglow"
-                + ChatColor.GRAY + " - Disable glowing text.");
-        PluginMessages.sendStyled(player, ChatColor.YELLOW + "/sign help"
-                + ChatColor.GRAY + " - Show this command list.");
-        PluginMessages.sendStyled(player, ChatColor.DARK_GRAY + "[line] " + ChatColor.GRAY
-                + "is optional (1-4). Omit it to style all four lines. Glow affects the whole face.");
-        PluginMessages.sendStyled(player, ChatColor.DARK_GRAY + "Look at the face you want to edit on an unwaxed sign you own.");
+        SIGN_HELP.forEach(player::sendMessage);
     }
 
     private boolean signCommand(CommandSender sender, String[] args) {

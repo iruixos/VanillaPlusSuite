@@ -468,6 +468,11 @@ public final class ArmoredElytras implements Listener {
             try { return ItemStack.deserializeBytes(bytes); }
             catch (RuntimeException invalid) { throw new IOException("Invalid original item data", invalid); }
         }
+        return decodeLegacy(bytes);
+    }
+
+    @SuppressWarnings("deprecation") // Required only to restore items combined before the Paper byte format.
+    private static ItemStack decodeLegacy(byte[] bytes) throws IOException, ClassNotFoundException {
         // Old releases wrote a Bukkit serialization wrapper around a map. Limit both its
         // object graph and allowed configuration aliases before Bukkit resolves that wrapper.
         try (BukkitObjectInputStream stream = new BukkitObjectInputStream(new ByteArrayInputStream(bytes)) {
