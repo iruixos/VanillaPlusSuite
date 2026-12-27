@@ -6,10 +6,9 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
-import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeModifier;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -25,6 +24,7 @@ import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.inventory.EquipmentSlotGroup;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -35,7 +35,7 @@ import java.io.InvalidObjectException;
 
 import java.io.ByteArrayInputStream;
 import java.util.Set;
-import java.util.Objects;
+import java.util.ArrayDeque;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -56,7 +56,9 @@ public final class ArmoredElytras implements Listener {
     private final NamespacedKey armorAttributeKey;
     private final NamespacedKey toughnessAttributeKey;
     private final NamespacedKey knockbackAttributeKey;
-    private final Map<UUID, Long> recentDrops = new HashMap<>();
+    private record Drop(UUID player, long time) {}
+    private record Station(UUID player, Block support) {}
+    private final Map<UUID, Drop> recentDrops = new HashMap<>();
     private BukkitTask task;
 
     public ArmoredElytras(JavaPlugin plugin) {
@@ -81,32 +83,42 @@ public final class ArmoredElytras implements Listener {
 
     private boolean enabled() { return plugin.getConfig().getBoolean("armored-elytras.enabled", true); }
 
-    @EventHandler(ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onDrop(PlayerDropItemEvent event) {
         Item drop = event.getItemDrop();
         Material type = drop.getItemStack().getType();
         if (enabled() && (type == Material.ELYTRA || isChestplate(type)))
-            recentDrops.put(drop.getUniqueId(), System.currentTimeMillis());
+            recentDrops.put(drop.getUniqueId(), new Drop(event.getPlayer().getUniqueId(), System.currentTimeMillis()));
     }
 
     private void processDrops() {
+        if (recentDrops.isEmpty()) return;
         long now = System.currentTimeMillis();
-        recentDrops.entrySet().removeIf(entry -> now - entry.getValue() > 60000L
-                || Bukkit.getEntity(entry.getKey()) == null);
-        List<Item> items = new ArrayList<>();
-        for (UUID id : recentDrops.keySet()) {
-            Entity entity = Bukkit.getEntity(id);
-            if (entity instanceof Item item && item.isValid() && item.isOnGround()) items.add(item);
-        }
-        // One workstation operation per dropped item; consumed items cannot be processed again.
-        for (Item item : items) {
-            if (!item.isValid() || !recentDrops.containsKey(item.getUniqueId())) continue;
-            Material support = item.getLocation().getBlock().getRelative(0, -1, 0).getType();
-            if (isAnvil(support) && plugin.getConfig().getBoolean("armored-elytras.anvil-combining", true)) {
-                combine(item, items);
-            } else if (support == Material.GRINDSTONE
-                    && plugin.getConfig().getBoolean("armored-elytras.grindstone-separation", true)) {
+        boolean anvil = plugin.getConfig().getBoolean("armored-elytras.anvil-combining", true);
+        boolean grindstone = plugin.getConfig().getBoolean("armored-elytras.grindstone-separation", true);
+        var waiting = new HashMap<Station, ArrayDeque<Item>>();
+        // A spawn handler can drop or remove another item synchronously. Iterate a snapshot.
+        for (var entry : List.copyOf(recentDrops.entrySet())) {
+            UUID id = entry.getKey();
+            Drop drop = entry.getValue();
+            if (now - drop.time() > 60_000L || !(Bukkit.getEntity(id) instanceof Item item) || !item.isValid()) {
+                recentDrops.remove(id);
+                continue;
+            }
+            if (!item.isOnGround() || !recentDrops.containsKey(id)) continue;
+            ItemStack stack = item.getItemStack();
+            if (stack.getAmount() != 1 || (item.getOwner() != null && !item.getOwner().equals(drop.player()))) continue;
+            Block support = item.getLocation().getBlock().getRelative(0, -1, 0);
+            Material type = support.getType();
+            if (type == Material.GRINDSTONE && grindstone) {
                 split(item);
+            } else if (anvil && isAnvil(type) && (stack.getType() == Material.ELYTRA || isChestplate(stack.getType()))
+                    && !isCombined(stack)) {
+                var queue = waiting.computeIfAbsent(new Station(drop.player(), support), k -> new ArrayDeque<>());
+                if (!queue.isEmpty() && validPair(queue.getFirst().getItemStack(), stack))
+                    combine(queue.removeFirst(), item);
+                else
+                    queue.addLast(item);
             }
         }
     }
@@ -115,33 +127,50 @@ public final class ArmoredElytras implements Listener {
         return type == Material.ANVIL || type == Material.CHIPPED_ANVIL || type == Material.DAMAGED_ANVIL;
     }
 
-    private void combine(Item first, List<Item> candidates) {
-        ItemStack firstStack = first.getItemStack();
-        if (firstStack.getType() != Material.ELYTRA && !isChestplate(firstStack.getType())) return;
-        for (Item second : candidates) {
-            if (first == second || !second.isValid() || first.getWorld() != second.getWorld()
-                    || !Objects.equals(first.getThrower(), second.getThrower())
-                    || !first.getLocation().getBlock().equals(second.getLocation().getBlock())) continue;
-            ItemStack secondStack = second.getItemStack();
-            Item elytraEntity = firstStack.getType() == Material.ELYTRA ? first : second;
-            Item chestEntity = firstStack.getType() == Material.ELYTRA ? second : first;
-            ItemStack elytra = elytraEntity.getItemStack();
-            ItemStack chest = chestEntity.getItemStack();
-            if (elytra.getType() != Material.ELYTRA || !isChestplate(chest.getType()) || isCombined(elytra)) continue;
-            try {
-                ItemStack originalElytra = elytra.clone(); originalElytra.setAmount(1);
-                ItemStack originalChest = chest.clone(); originalChest.setAmount(1);
-                ItemStack combined = createCombined(originalElytra, originalChest);
-                Location dropAt = first.getLocation().clone().add(0, 0.15, 0);
-                consumeOne(elytraEntity);
-                consumeOne(chestEntity);
-                first.getWorld().dropItem(dropAt, combined).setPickupDelay(20);
-                return;
-            } catch (IOException e) {
-                plugin.getLogger().warning("Could not combine Elytra and chestplate: " + e.getMessage());
-                return;
+    private void combine(Item first, Item second) {
+        if (!first.isValid() || !second.isValid() || !first.getLocation().getBlock().equals(second.getLocation().getBlock()))
+            return;
+        var left = first.getItemStack().clone();
+        var right = second.getItemStack().clone();
+        if (!validPair(left, right)) return;
+        recentDrops.remove(first.getUniqueId());
+        recentDrops.remove(second.getUniqueId());
+        try {
+            exchange(List.of(first, second), List.of(left, right), makeFromPair(left, right));
+        } catch (IOException | RuntimeException ex) {
+            plugin.getLogger().warning("Could not combine Elytra and chestplate: " + ex.getMessage());
+        }
+    }
+
+    // ItemSpawnEvent can veto or replace any output. Keep the originals until the whole operation succeeds.
+    static void exchange(List<Item> inputs, List<ItemStack> originals, ItemStack... outputs) {
+        if (inputs.isEmpty() || inputs.size() != originals.size() || outputs.length == 0)
+            throw new IllegalArgumentException("Missing workstation inputs or outputs");
+        Location at = inputs.getFirst().getLocation().add(0, .15, 0);
+        var spawned = new ArrayList<Item>(outputs.length);
+        boolean complete = false;
+        try {
+            for (var output : outputs) {
+                var drop = at.getWorld().dropItem(at, output.clone());
+                spawned.add(drop);
+                if (!drop.isValid()) return;
+                drop.setPickupDelay(20);
+            }
+            for (int i = 0; i < outputs.length; i++)
+                if (!matches(spawned.get(i), outputs[i])) return;
+            for (int i = 0; i < inputs.size(); i++)
+                if (!matches(inputs.get(i), originals.get(i))) return;
+            inputs.forEach(Item::remove);
+            complete = true;
+        } finally {
+            if (!complete) {
+                for (var item : spawned) if (item.isValid()) item.remove();
             }
         }
+    }
+
+    private static boolean matches(Item item, ItemStack expected) {
+        return item.isValid() && item.getItemStack().equals(expected);
     }
 
     private ItemStack createCombined(ItemStack elytra, ItemStack chest) throws IOException {
@@ -177,19 +206,11 @@ public final class ArmoredElytras implements Listener {
     }
 
     private void split(Item entity) {
-        ItemStack stack = entity.getItemStack();
-        if (!isCombined(stack)) return;
+        if (!entity.isValid() || !isCombinedSafe(entity.getItemStack())) return;
+        recentDrops.remove(entity.getUniqueId());
+        ItemStack stack = entity.getItemStack().clone();
         try {
-            ItemStack[] originals = recoverOriginals(stack);
-            ItemStack elytra = originals[0];
-            ItemStack chest = originals[1];
-            Location location = entity.getLocation().clone().add(0, .15, 0);
-            World world = entity.getWorld();
-            // The combined Elytra is unstackable; one input gives exactly two outputs.
-            recentDrops.remove(entity.getUniqueId());
-            entity.remove();
-            world.dropItem(location, elytra).setPickupDelay(20);
-            world.dropItem(location, chest).setPickupDelay(20);
+            exchange(List.of(entity), List.of(stack), recoverOriginals(stack));
         } catch (Exception ex) {
             plugin.getLogger().warning("Could not separate an Armored Elytra; item left unchanged: " + ex.getMessage());
         }
@@ -258,7 +279,6 @@ public final class ArmoredElytras implements Listener {
         boolean shift = click == ClickType.SHIFT_LEFT || click == ClickType.SHIFT_RIGHT;
         if (!shift && click != ClickType.LEFT && click != ClickType.RIGHT) return;
         if (!shift && !empty(event.getCursor())) return;
-        if (shift && player.getInventory().firstEmpty() == -1) return;
 
         try {
             ItemStack result;
@@ -272,21 +292,8 @@ public final class ArmoredElytras implements Listener {
             }
             // Never issue an item if another plugin or the server changed the preview.
             ItemStack preview = top.getItem(2);
-            if (empty(preview) || !preview.isSimilar(result)) return;
-
-            // All validations have succeeded; consume before issuing results.
-            top.setItem(0, null);
-            if (combine) top.setItem(1, null);
-            top.setItem(2, null);
-            if (shift) {
-                // We already verified a free slot. If another inventory handler changes
-                // capacity unexpectedly, any remainder is dropped, never silently lost.
-                giveOrDrop(player, result);
-            } else {
-                player.setItemOnCursor(result);
-            }
-            if (chest != null) giveOrDrop(player, chest);
-            player.updateInventory();
+            if (!result.equals(preview)) return;
+            deliverResult(player, top, a.clone(), combine ? b.clone() : null, result, chest, shift);
         } catch (Exception ex) {
             plugin.getLogger().warning("Armored Elytra GUI transaction cancelled: " + ex.getMessage());
         }
@@ -321,7 +328,7 @@ public final class ArmoredElytras implements Listener {
                 || elytra.getAmount() != 1 || chest.getAmount() != 1) {
             throw new IOException("Invalid original items in Armored Elytra");
         }
-        if (combined.getItemMeta() instanceof org.bukkit.inventory.meta.Damageable currentDamage
+        if (meta instanceof org.bukkit.inventory.meta.Damageable currentDamage
                 && elytra.getItemMeta() instanceof org.bukkit.inventory.meta.Damageable originalDamage) {
             originalDamage.setDamage(currentDamage.getDamage());
             elytra.setItemMeta(originalDamage);
@@ -329,11 +336,49 @@ public final class ArmoredElytras implements Listener {
         return new ItemStack[] {elytra, chest};
     }
 
-    private void giveOrDrop(Player player, ItemStack stack) {
-        Map<Integer, ItemStack> remainder = player.getInventory().addItem(stack);
-        for (ItemStack leftover : remainder.values()) {
-            player.getWorld().dropItemNaturally(player.getLocation(), leftover).setPickupDelay(20);
+    private static int nextEmpty(PlayerInventory inventory, int after) {
+        for (int slot = after + 1; slot < 36; slot++) if (empty(inventory.getItem(slot))) return slot;
+        return -1;
+    }
+
+    private static void deliverResult(Player player, Inventory top, ItemStack first, ItemStack second,
+            ItemStack result, ItemStack chest, boolean shift) {
+        PlayerInventory inventory = player.getInventory();
+        int slot = shift ? nextEmpty(inventory, -1) : -1;
+        if (shift && slot < 0) return;
+        int armorSlot = chest == null ? -1 : nextEmpty(inventory, slot);
+        Item overflow = null;
+        boolean complete = false;
+        try {
+            if (chest != null && armorSlot < 0) {
+                overflow = player.getWorld().dropItemNaturally(player.getLocation(), chest.clone());
+                // A spawn listener can also change or close the inventory while handling the drop.
+                if (!matches(overflow, chest) || !top.equals(player.getOpenInventory().getTopInventory())
+                        || !first.equals(top.getItem(0)) || !empty(top.getItem(1)) || !result.equals(top.getItem(2))
+                        || !empty(shift ? inventory.getItem(slot) : player.getItemOnCursor())) return;
+                overflow.setPickupDelay(20);
+            }
+            try {
+                top.setItem(0, null);
+                if (second != null) top.setItem(1, null);
+                top.setItem(2, null);
+                if (shift) inventory.setItem(slot, result);
+                else player.setItemOnCursor(result);
+                if (armorSlot >= 0) inventory.setItem(armorSlot, chest);
+                complete = true;
+            } catch (RuntimeException failure) {
+                if (shift) inventory.setItem(slot, null);
+                else player.setItemOnCursor(null);
+                if (armorSlot >= 0) inventory.setItem(armorSlot, null);
+                top.setItem(0, first);
+                if (second != null) top.setItem(1, second);
+                top.setItem(2, result);
+                throw failure;
+            }
+        } finally {
+            if (!complete && overflow != null && overflow.isValid()) overflow.remove();
         }
+        player.updateInventory();
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -344,17 +389,15 @@ public final class ArmoredElytras implements Listener {
                 && event.getCause() != EntityDamageEvent.DamageCause.FIRE_TICK
                 && event.getCause() != EntityDamageEvent.DamageCause.LAVA) return;
         ItemStack combined = item.getItemStack();
-        if (!isCombined(combined)) return;
+        if (!isCombinedSafe(combined) || (int) (item.getHealth() - event.getFinalDamage()) > 0) return;
         try {
-            ItemStack chest = decode(combined.getItemMeta().getPersistentDataContainer()
-                    .get(chestplateKey, PersistentDataType.STRING));
+            ItemStack chest = recoverOriginals(combined)[1];
             if (chest.getType() != Material.NETHERITE_CHESTPLATE) return;
             event.setCancelled(true);
-            Location location = item.getLocation().clone();
             recentDrops.remove(item.getUniqueId());
-            item.remove();
-            // Netherite items survive ordinary fire/lava; the Elytra is intentionally lost.
-            location.getWorld().dropItem(location, chest).setPickupDelay(20);
+            // Preserve pickup ownership and avoid a second, cancellable spawn.
+            item.setItemStack(chest);
+            item.setPickupDelay(Math.max(20, item.getPickupDelay()));
         } catch (Exception ex) {
             event.setCancelled(true); // Preserve a combined item whose originals could not be read.
             plugin.getLogger().warning("Could not recover netherite chestplate: " + ex.getMessage());
@@ -362,17 +405,10 @@ public final class ArmoredElytras implements Listener {
     }
 
     private boolean isCombined(ItemStack item) {
-        if (item.getType() != Material.ELYTRA || !item.hasItemMeta()) return false;
-        ItemMeta meta = item.getItemMeta();
-        return meta.getPersistentDataContainer().has(originalElytraKey, PersistentDataType.STRING)
-                && meta.getPersistentDataContainer().has(chestplateKey, PersistentDataType.STRING);
-    }
-
-    private void consumeOne(Item entity) {
-        recentDrops.remove(entity.getUniqueId());
-        ItemStack stack = entity.getItemStack();
-        if (stack.getAmount() <= 1) entity.remove();
-        else { stack.setAmount(stack.getAmount() - 1); entity.setItemStack(stack); }
+        if (item.getType() != Material.ELYTRA) return false;
+        var data = item.getPersistentDataContainer();
+        return data.has(originalElytraKey, PersistentDataType.STRING)
+                && data.has(chestplateKey, PersistentDataType.STRING);
     }
 
     private static boolean isChestplate(Material type) {
