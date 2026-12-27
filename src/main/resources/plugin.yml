@@ -1,5 +1,5 @@
 name: VanillaPlusSuite
-version: 1.5.13
+version: '${project.version}'
 main: com.iruixos.vanillaplussuite.VanillaPlusSuite
 api-version: '26.4.1'
 softdepend: [WayBridge, Nexora, WorldGuard, LWC, MarkAndMantle, DecentHolograms]
