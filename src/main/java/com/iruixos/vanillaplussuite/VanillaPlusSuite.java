@@ -318,12 +318,12 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
      * public boolean isRegisteredSign(org.bukkit.block.Block block)
      *
      * We never inspect sign text, guess PDC keys, or read WayBridge's database.
-     * When WayBridge is enabled but the contract is unavailable, fail closed:
-     * sign modifications must not be able to bypass immutable warp signs.
+     * If an installed provider cannot answer, leave its signs alone.
      */
     private boolean canModifyWithWayBridge(Block target, Player player, boolean notify) {
         Plugin wayBridge = getServer().getPluginManager().getPlugin("WayBridge");
-        if (wayBridge == null || !wayBridge.isEnabled()) return true;
+        if (wayBridge == null) return true;
+        if (!wayBridge.isEnabled()) return rejectUnknownWayBridgeState(player, notify, "Provider disabled");
 
         try {
             Method lookup = wayBridge.getClass().getMethod("isRegisteredSign", Block.class);
@@ -334,6 +334,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             if (!(result instanceof Boolean registered)) {
                 return rejectUnknownWayBridgeState(player, notify, "Missing registration result");
             }
+            wayBridgeMissingApiWarned = false;
             if (registered) {
                 if (notify && player != null) {
                     message(player, "This sign is managed by WayBridge and cannot be modified.");
@@ -351,7 +352,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
     private boolean rejectUnknownWayBridgeState(Player player, boolean notify, String reason) {
         if (!wayBridgeMissingApiWarned) {
             getLogger().warning("WayBridge sign-registration integration unavailable (" + reason
-                    + "). For safety, VanillaPlusSuite sign edits are blocked while WayBridge is enabled.");
+                    + "). VanillaPlusSuite sign edits are blocked until the check is available.");
             wayBridgeMissingApiWarned = true;
         }
         if (notify && player != null) {
@@ -375,8 +376,6 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         }
     }
 
-    // Player-facing help is intentionally split into short, readable lines.
-    // Keep this command reference aligned with the signCommand parser below.
     private boolean allowsSignEdit(Player player, Block block) {
         for (String provider : List.of("WorldGuard", "LWC")) {
             Plugin installed = getServer().getPluginManager().getPlugin(provider);
@@ -552,7 +551,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
                 signSide.setColor(glowDye);
             }
             signSide.setGlowingText(enableGlow);
-            if (!sign.update(true, false)) {
+            if (!sign.update(false, false)) {
                 message(player, "Could not update the sign.");
                 return true;
             }
@@ -585,7 +584,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             }
             signSide.line(i, updated);
         }
-        if (sign.update(true, false)) {
+        if (sign.update(false, false)) {
             message(player, "Sign " + action + " applied to " + (lineIndex == -1 ? "all lines" : "line " + (lineIndex + 1))
                     + " on the " + face + ".");
         } else {

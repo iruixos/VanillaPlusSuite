@@ -62,7 +62,7 @@ class SignCommandTest {
         when(player.hasPermission("vanillaplussuite.sign.admin")).thenReturn(false);
         when(sign.getSide(Side.FRONT)).thenReturn(front);
         when(sign.getSide(Side.BACK)).thenReturn(back);
-        when(sign.update(true, false)).thenReturn(true);
+        when(sign.update(false, false)).thenReturn(true);
     }
 
     @Test void signChangePreservesRichLinesWithoutAnAllowedFormattingCode() {
@@ -101,7 +101,7 @@ class SignCommandTest {
                 && line.children().getFirst().decoration(TextDecoration.BOLD) == TextDecoration.State.FALSE));
         verify(viewed, times(8)).line(anyInt(), any());
         verifyNoInteractions(side == Side.FRONT ? back : front);
-        verify(sign, times(5)).update(true, false);
+        verify(sign, times(5)).update(false, false);
     }
 
     @ParameterizedTest @EnumSource(Side.class)
@@ -127,7 +127,7 @@ class SignCommandTest {
         verify(viewed).setGlowingText(false);
         verify(player).sendMessage(contains("disabled on the " + label));
         verifyNoInteractions(side == Side.FRONT ? back : front);
-        verify(sign, times(3)).update(true, false);
+        verify(sign, times(3)).update(false, false);
     }
 
     @Test void waxOwnershipAndWayBridgeProtectTheBackAsWell() {
@@ -146,6 +146,38 @@ class SignCommandTest {
         when(plugins.getPlugin("WayBridge")).thenReturn(registered);
         run("glow");
         verify(player).sendMessage(contains("managed by WayBridge"));
+        verifyNoInteractions(front, back);
+        verify(sign, never()).update(anyBoolean(), anyBoolean());
+    }
+
+    @Test void disabledWayBridgeDoesNotOpenEditingAndItsRecoveryIsImmediate() {
+        var provider = mock(RegisteredSigns.class);
+        doReturn(mock(java.util.logging.Logger.class)).when(plugin).getLogger();
+        when(plugins.getPlugin("WayBridge")).thenReturn(provider);
+        when(sign.getInteractableSideFor(player)).thenReturn(Side.FRONT);
+        run("glow");
+        verifyNoInteractions(front, back);
+        verify(sign, never()).update(anyBoolean(), anyBoolean());
+        when(provider.isEnabled()).thenReturn(true);
+        when(provider.isRegisteredSign(target)).thenReturn(false);
+        run("glow");
+        verify(front).setGlowingText(true);
+        verify(sign).update(false, false);
+    }
+
+    @Test void failedNonForcingUpdateDoesNotReplaceAnotherBlock() {
+        when(sign.getInteractableSideFor(player)).thenReturn(Side.FRONT);
+        when(sign.update(false, false)).thenReturn(false);
+        run("glow");
+        verify(player).sendMessage(contains("Could not update the sign"));
+        verify(sign, never()).update(eq(true), anyBoolean());
+    }
+
+    @Test void disabledProtectionProviderDeniesEvenAdministrativeChanges() {
+        when(player.hasPermission("vanillaplussuite.sign.admin")).thenReturn(true);
+        when(plugins.getPlugin("LWC")).thenReturn(mock(Plugin.class));
+        run("glow");
+        verify(player).sendMessage(contains("Protection at this location"));
         verifyNoInteractions(front, back);
         verify(sign, never()).update(anyBoolean(), anyBoolean());
     }

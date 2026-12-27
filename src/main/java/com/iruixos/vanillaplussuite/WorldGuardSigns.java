@@ -3,6 +3,8 @@ package com.iruixos.vanillaplussuite;
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldguard.WorldGuard;
 import com.sk89q.worldguard.protection.flags.Flags;
+import com.sk89q.worldguard.protection.regions.QueryCache;
+import com.sk89q.worldguard.protection.regions.RegionQuery;
 import com.sk89q.worldguard.bukkit.WorldGuardPlugin;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
@@ -37,8 +39,9 @@ final class WorldGuardSigns {
                     .serialize(state.getSide(org.bukkit.block.sign.Side.FRONT).line(0));
             if ("[Lock]".equalsIgnoreCase(marker)) return false;
         }
+        // This command writes the sign immediately, even on the same tick as a region edit.
         return platform.getSessionManager().hasBypass(local, BukkitAdapter.adapt(sign.getWorld()))
-                || platform.getRegionContainer().createQuery().testBuild(BukkitAdapter.adapt(sign.getLocation()), local, Flags.BLOCK_PLACE);
+                || new RegionQuery(new QueryCache()).testBuild(BukkitAdapter.adapt(sign.getLocation()), local, Flags.BLOCK_PLACE);
     }
     private WorldGuardSigns() {}
 }
