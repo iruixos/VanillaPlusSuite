@@ -21,9 +21,9 @@
 
 Recover equipment from a private copper chest, spot ripe crops, protect pets and give new players a clickable handbook. Server owners can configure these features individually.
 
-**VanillaPlusSuite 1.6.1** runs on **Paper 26.4.1** with **Java 25**. Tested on build 88 beta. Players can use a vanilla **Minecraft Java Edition 26.4.1** client.
+**VanillaPlusSuite 1.6.2** runs on **Paper 26.4.1** with **Java 25**. Tested on build 88 beta. Players can use a vanilla **Minecraft Java Edition 26.4.1** client.
 
-[Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.1.md)
+[Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.2.md)
 
 <img src="assets/section-divider.svg" alt="" width="100%" />
 
@@ -43,6 +43,7 @@ Recover equipment from a private copper chest, spot ripe crops, protect pets and
 | **Sign Editing Utilities** | Adds permission-controlled sign colours, RGB hex colours, glow controls, and styling commands, with ownership, waxed-sign, and WayBridge safeguards. |
 | **Custom Death Messages** | Replaces vanilla death announcements with configurable, randomized, sometimes context-aware messages. Coordinates remain private. |
 | **Bee Colony Cooperation** *(experimental)* | Helps nectar-carrying bees find other hives when their home hive is honey-full, and adds occupancy inspection, activity particles, improved hive selection, relocation assistance, and rain shelter behaviour. |
+| **Connection check** | Get your estimated latency privately with `/ping`. |
 | **AFK Detection** | Automatically marks inactive players AFK or lets them toggle it using `/afk`, with configurable escalating manual-command cooldowns, Tab-list/overhead nametags, and announcements. No gameplay immunity. |
 | **Armored Elytras** | Combine an Elytra and chestplate, keep their armor bonuses, then separate them; supports dropped-item or workstation GUI interactions. |
 | **Persistent Passive Animal Drops** | Extend the ground lifetime of naturally produced eggs, armadillo scutes, tamed-cat morning gifts, and panda slimeballs, with an optional indefinite setting. |
@@ -55,7 +56,7 @@ Recover equipment from a private copper chest, spot ripe crops, protect pets and
 
 The custom plugin list is always active and uses the existing `bukkit.command.plugins` permission. Use `/bukkit:plugins` for Paper's original list.
 
-VanillaPlusSuite checks the installed JAR against the plugin’s pinned public key in the background. It reads a matching `.jar.sig` beside the JAR or the signature retained by Courier 0.1.1 and later. This build also includes signatures for its companion releases and exact SHA-256 checksums for selected older builds, including Superintendent. A name alone never qualifies. While verification is pending, or if it fails, the plugin stays in its normal Paper or Bukkit group.
+VanillaPlusSuite checks the installed JAR against the plugin’s pinned public key in the background. It reads a matching `.jar.sig` beside the JAR or the signature retained by Courier 0.1.1 and later. This build also includes signatures for its companion releases and exact SHA-256 checksums for selected older builds, including the three original Superintendent development builds. Signed Superintendent releases use their own public key. A name alone never qualifies. While verification is pending, or if it fails, the plugin stays in its normal Paper or Bukkit group.
 
 For manual installs, keep a matching `.jar.sig` beside each JAR, including VanillaPlusSuite itself. If you rename the JAR, rename its signature to match. Restart Paper after adding signatures. Verification is local and affects only the list. It does not control which plugins Paper loads.
 
@@ -275,11 +276,11 @@ The suite runs on its own. It integrates with WayBridge, Nexora, Mark & Mantle, 
 
 ## Installation and updating
 
-This release includes a detached Ed25519 signature. For a manual install, keep `vanillaplussuite-1.6.1.jar.sig` beside `vanillaplussuite-1.6.1.jar` in `plugins/` for VanillaPlusSuite’s verified plugin list. [iruixos Courier](https://github.com/iruixos/Courier) verifies and retains the signature when it stages an update.
+This release includes a detached Ed25519 signature. For a manual install, keep `vanillaplussuite-1.6.2.jar.sig` beside `vanillaplussuite-1.6.2.jar` in `plugins/` for VanillaPlusSuite’s verified plugin list. [iruixos Courier](https://github.com/iruixos/Courier) verifies and retains the signature when it stages an update.
 
 1. Stop Paper and back up the worlds, player data and complete `plugins/VanillaPlusSuite/` directory together. Keep the previous JAR outside the plugins folder.
-2. Put **one** copy of `vanillaplussuite-1.6.1.jar` in `plugins/`. Keep the existing data directory on upgrades.
-3. Start Paper. Confirm the startup banner reports 1.6.1 and review any warnings before admitting players.
+2. Put **one** copy of `vanillaplussuite-1.6.2.jar` in `plugins/`. Keep the existing data directory on upgrades.
+3. Start Paper. Confirm the startup banner reports 1.6.2 and review any warnings before admitting players.
 4. Review `config.yml`, `config-deathmessages.yml` and the sample chapters under `welcomebook/`. Use `/vps reload` after changing settings. Restart Paper for JAR upgrades.
 
 Existing values and custom death messages carry forward. Missing options are added during migration. Existing YAML files are backed up before a migration changes them. If a reload rejects either configuration file, correct the reported setting and try again. The previous working settings remain active.
@@ -298,19 +299,22 @@ python3 tools/verify-release.py
 For release preparation, run the following in a clean checkout of `main` with Python 3.10 or later.
 
 ```bash
-python3 tools/verify-release.py --build --tag release-1.6.1
+python3 tools/verify-release.py --build --tag release-1.6.2
 ```
 
-This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.1.jar` and `target/vanillaplussuite-1.6.1-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
+This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.2.jar` and `target/vanillaplussuite-1.6.2-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
 
 <img src="assets/section-divider.svg" alt="" width="100%" />
 
 ## Commands
 
+Use `/ping` for a private reply such as `Pong! Your estimated latency is 42 ms.` This reads [Paper’s existing estimate](https://jd.papermc.io/paper/26.4.1/org/bukkit/entity/Player.html#getPing()) without sending a new probe. Under normal [Velocity forwarding](https://github.com/PaperMC/Velocity/blob/5138b837334144ed45e0584ac96f87c174b7883d/proxy/src/main/java/com/velocitypowered/proxy/connection/client/ConnectedPlayer.java#L1243-L1267), it reflects the route through the proxy. The value can take a few seconds to settle. If another plugin takes the command, try `/vanillaplussuite:ping`.
+
 | Command | Description | Permission |
 | --- | --- | --- |
 | `/vps recover` | Retry an inventory return and list your death chest locations. | Players |
 | `/vps reload` | Reload the configuration and relevant tasks. | `vanillaplussuite.admin` |
+| `/ping` | Show your own estimated latency in milliseconds. | `vanillaplussuite.ping` |
 | `/afk` | Manually toggle AFK status (subject to a configurable cooldown). | `vanillaplussuite.afk` |
 | `/sign color red [1-4]` | Colour all lines or the specified line on a targeted sign. | `vanillaplussuite.sign.color` |
 | `/sign color #FF69B4 [1-4]` | Apply RGB text colour. | `vanillaplussuite.sign.hex` |
@@ -352,6 +356,7 @@ When the corresponding settings and permissions allow it, the sign editor accept
 | Node | Purpose | Default |
 | --- | --- | --- |
 | `vanillaplussuite.admin` | `/vps reload` | OP |
+| `vanillaplussuite.ping` | `/ping` | Everyone |
 | `vanillaplussuite.afk` | `/afk` | Everyone |
 | `vanillaplussuite.sign.color` | Named colours / legacy colour codes | Everyone |
 | `vanillaplussuite.sign.hex` | RGB sign colours | Everyone |

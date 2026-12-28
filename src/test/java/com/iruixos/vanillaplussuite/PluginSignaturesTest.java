@@ -215,7 +215,7 @@ class PluginSignaturesTest {
     }
 
     @Test
-    void shippedKeysAreDistinctAndSuperintendentOnlyHasExplicitLegacyEntries() throws Exception {
+    void shippedKeysAreDistinctAndSuperintendentRetainsOnlyItsThreeLegacyBuilds() throws Exception {
         var shipped = new Properties();
         try (var input = PluginSignatures.class.getResourceAsStream("plugin-signatures.properties")) {
             assertNotNull(input);
@@ -223,14 +223,19 @@ class PluginSignaturesTest {
         }
         var keys = new HashSet<>();
         for (var name : List.of("Duskweaver", "MarkAndMantle", "Nexora", "Reapwright",
-                "VanillaPlusSuite", "WayBridge", NAME)) {
+                "Superintendent", "VanillaPlusSuite", "WayBridge", NAME)) {
             assertTrue(shipped.getProperty("main." + name).startsWith("com.iruixos."));
             byte[] data = Base64.getDecoder().decode(shipped.getProperty("key." + name));
             assertTrue(keys.add(KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(data))));
         }
         assertEquals(MAIN, shipped.getProperty("main." + NAME));
-        assertNull(shipped.getProperty("key.Superintendent"));
-        assertNotNull(shipped.getProperty("legacy.Superintendent.0.1.0-dev.3"));
+        assertEquals("com.iruixos.superintendent.SuperintendentPlugin", shipped.getProperty("main.Superintendent"));
+        assertNotNull(shipped.getProperty("signature.Superintendent.0.1.0"));
+        assertNotNull(shipped.getProperty("signature.iruixosCourier.0.1.2"));
+        var legacy = shipped.stringPropertyNames().stream()
+                .filter(key -> key.startsWith("legacy.Superintendent.")).sorted().toList();
+        assertEquals(List.of("legacy.Superintendent.0.1.0-dev.1", "legacy.Superintendent.0.1.0-dev.2",
+                "legacy.Superintendent.0.1.0-dev.3"), legacy);
         for (var property : shipped.stringPropertyNames()) {
             if (property.startsWith("legacy.")) assertTrue(shipped.getProperty(property).matches("[0-9a-f]{64}"));
             if (property.startsWith("signature.")) {

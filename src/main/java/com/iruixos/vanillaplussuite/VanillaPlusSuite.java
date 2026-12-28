@@ -81,6 +81,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         Objects.requireNonNull(getCommand("sign")).setExecutor(this);
         Objects.requireNonNull(getCommand("sign")).setTabCompleter(this);
         Objects.requireNonNull(getCommand("afk")).setExecutor(this);
+        Objects.requireNonNull(getCommand("ping")).setExecutor(this);
         startHarvestTask();
         beeColony = new BeeColonyCooperation(this);
         getServer().getPluginManager().registerEvents(beeColony, this);
@@ -167,6 +168,19 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         return true;
     }
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (command.getName().equalsIgnoreCase("ping")) {
+            if (args.length != 0) {
+                PluginMessages.send(sender, "Use /ping to check your own latency.");
+            } else if (sender instanceof Player player) {
+                int latency = player.getPing();
+                PluginMessages.send(player, latency < 0
+                        ? "Pong! Your latency estimate is unavailable."
+                        : "Pong! Your estimated latency is " + latency + " ms.");
+            } else {
+                PluginMessages.send(sender, "Pong! Run /ping in game to see your latency.");
+            }
+            return true;
+        }
         if (command.getName().equalsIgnoreCase("afk")) {
             if (!(sender instanceof Player player)) {
                 PluginMessages.send(sender, "Only players can use /afk.");
