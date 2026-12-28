@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1600" height="72" viewBox="0 0 1600 72">
+  <title>VanillaPlusSuite — enchanted handbook and cherry blossoms</title>
+  <defs>
+    <linearGradient id="magic">
+      <stop stop-color="#b374e4" stop-opacity="0"/>
+      <stop offset=".58" stop-color="#a369e1" stop-opacity=".72"/>
+      <stop offset=".9" stop-color="#e672b8"/>
+      <stop offset="1" stop-color="#39cba5"/>
+    </linearGradient>
+    <g id="trail">
+      <path fill="url(#magic)" d="M0 36 600 33H660L669 41H690V45H665L656 39H599Z"/>
+      <path fill="#d15a9e" d="M527 24H649L658 32H648L642 26H527Z" opacity=".64"/>
+      <path fill="#22c8a1" d="M687 30H694V22H701V30H709V37H701V45H694V37H687Z"/>
+      <path fill="#9cffe1" d="M694 30H701V37H694Z"/>
+      <path fill="#c7418a" d="M716 14H724V10H739V18H735V22H727V26H716ZM715 50H722V46H733V52H729V57H715Z"/>
+      <path fill="#ff91cd" d="M716 14H724V10H735V15H729V19H716ZM715 50H722V46H729V50H725V53H715Z"/>
+      <path fill="#9960ce" d="M738 34H745V28H750V34H756V39H750V46H745V39H738ZM681 56H686V61H681ZM667 12H672V17H667Z"/>
+      <path fill="#eab35d" d="M635 44H639V48H643V52H639V56H635V52H631V48H635ZM748 8H754V14H748Z"/>
+    </g>
+  </defs>
+  <use xlink:href="#trail"/>
+  <use xlink:href="#trail" transform="translate(1600) scale(-1 1)"/>
+  <g transform="translate(768 4) scale(4)">
+    <path fill="#371343" d="M2 0H15V15H10V14H9V16H6V14H2V13H1V12H0V2H1V1H2Z"/>
+    <path fill="#812679" d="M1 2H2V1H14V10H2V11H1Z"/>
+    <path fill="#4e1b64" d="M2 2H3V10H2ZM5 2H12V3H13V8H12V9H5V8H4V3H5Z"/>
+    <path fill="#cf51ab" d="M3 1H4V10H3ZM5 1H11V2H5ZM5 9H11V10H5Z"/>
+    <path fill="#f49f2a" d="M11 1H14V4H13V3H11ZM11 8H13V7H14V10H11ZM1 2H2V1H3V3H1ZM1 8H3V10H2V11H1Z"/>
+    <path fill="#ffe58a" d="M11 1H14V2H11ZM13 7H14V9H13ZM2 1H3V2H2Z"/>
+    <path fill="#1bb38a" d="M8 3H10V5H12V7H10V9H8V7H6V5H8Z"/>
+    <path fill="#7dffca" d="M8 3H10V5H11V6H9V8H8V6H6V5H8Z"/>
+    <path fill="#d4905e" d="M2 11H14V13H2Z"/>
+    <path fill="#ffe6b8" d="M2 11H13V12H2Z"/>
+    <path fill="#fa559e" d="M5 11H8V16H7V15H6V16H5Z"/>
+  </g>
+</svg>

@@ -1,5 +1,7 @@
 # VanillaPlusSuite 1.6.0
 
+![VanillaPlusSuite 1.6.0 Release](https://raw.githubusercontent.com/iruixos/VanillaPlusSuite/51a0ab8969590346fff0e500d0f732705ee9d015/assets/releases/vanillaplussuite-1.6.0.png)
+
 This main release targets **Minecraft Java Edition 26.4.1**, **Paper 26.4.1 build 88 beta** and **Java 25**. It includes the changes since the 1.5.8 download and the local 1.5.13 build.
 
 ## Before installing

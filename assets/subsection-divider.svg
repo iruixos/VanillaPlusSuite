@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="24" viewBox="0 0 1600 24">
+  <title>VanillaPlusSuite — handbook spark</title>
+  <defs>
+    <linearGradient id="spell">
+      <stop stop-color="#ba78e3" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#a256cc"/>
+      <stop offset="1" stop-color="#ba78e3" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#spell)" d="M0 12 757 10V14ZM1600 12 843 10V14Z"/>
+  <path fill="#dd6dae" d="M763 11H768V7H778V13H773V17H763ZM822 11H827V7H837V13H832V17H822Z"/>
+  <path fill="#117e73" d="M796 1H804V8H811V16H804V23H796V16H789V8H796Z"/>
+  <path fill="#5cecb7" d="M798 3H802V10H809V14H802V21H798V14H791V10H798Z"/>
+</svg>

@@ -25,6 +25,8 @@ Recover equipment from a private copper chest, spot ripe crops, protect pets and
 
 [Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.0.md)
 
+<img src="assets/section-divider.svg" alt="" width="100%" />
+
 ## Features
 
 | Module | What it does |
@@ -52,6 +54,8 @@ Recover equipment from a private copper chest, spot ripe crops, protect pets and
 | **Plugin List** | Groups installed in-house plugins, including Mark & Mantle and Superintendent, under **iruixos Plugins** for `/plugins` and `/pl`. Uses light purple in-game and plain text in the server console. |
 
 The custom plugin list is always active and uses the existing `bukkit.command.plugins` permission. Use `/bukkit:plugins` for Paper's original list.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### Death chests
 
@@ -83,11 +87,15 @@ Placement checks existing grave reservations, Mark & Mantle sites, WayBridge reg
 
 **Keep the world, player data and entire plugin directory in the same backup.** Private items are saved in `plugins/VanillaPlusSuite/death-chests/`. The visible chest is empty until public release. A malformed grave file is reported by filename and left untouched. If the emergency return in a player’s data is damaged, the other valid returns still run. Ask an administrator to review the log if the command reports an incomplete recovery. Stop Paper before investigating it. Preserve the affected file and use a matching backup for recovery. Restoring an old grave file alone can reintroduce items that have already been claimed.
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Sign editing and WayBridge compatibility
 
 Use `/sign glow [colour]` to enable glowing sign text and `/sign unglow` to disable it (see `/sign help` for the installed command syntax). Named dye colours such as `light_purple` and hex colours such as `#FFAAAA` are supported. Glow changes preserve existing sign text styling; vanilla sign glow applies to an entire sign face and does not accept a line number. Hex glow colours are approximated to a vanilla dye colour. Sign ownership and wax protections remain in force.
 
 When **WayBridge** is installed, registered warp signs are protected against `/sign` editing, including administrative edits. If WayBridge is installed but disabled or its registration API is unavailable, VanillaPlusSuite pauses its sign edits. WorldGuard and LWC checks still apply.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### Iron doors and trapdoors
 
@@ -96,6 +104,8 @@ When **WayBridge** is installed, registered warp signs are protected against `/s
 - **Iron trapdoors:** controlled by `iron-door-interaction.include-trapdoors`.
 - **Redstone:** powered blocks are not manually overridden when `respect-redstone` is enabled; vanilla redstone still works.
 - **Auto-close:** optionally closes a manually opened door/trapdoor after a configured delay. Manually closing it cancels its pending timer. A powered block is not forced closed by the timer.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### Bee Colony Cooperation — experimental
 
@@ -111,11 +121,15 @@ Other optional behaviours:
 
 **Limitations:** temporary hive assignment and return-home tracking are best-effort because bees are not present as world entities while inside hives. Only loaded chunks are considered. Other plugins that change bee AI may interfere. Test this module before enabling it on a production server.
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### AFK detection
 
 Players automatically enter AFK status after a configurable inactivity period (five minutes by default). `/afk` manually toggles the status, subject to a configurable escalating cooldown intended to discourage chat announcement spam. Actual player movement input, looking around, chatting, commands other than `/afk`, interactions, and inventory activity can clear it. Passive displacement from mob collisions, flowing water, or knockback alone does not count as player activity. While AFK, the player's name is dark grey and `[AFK]` is yellow in the Tab list and, when supported by the viewer's scoreboard, the overhead nametag. The marker can appear as a prefix or suffix.
 
 Public messages announce when someone goes AFK and returns; a separate private return confirmation is optional. Successful manual `/afk` uses increase the cooldown, while blocked attempts neither change AFK status nor broadcast a message. Natural AFK detection and activity-based clearing never use or advance this cooldown. All message strings and announcement toggles are configurable. AFK status **does not** grant damage immunity, prevent mob attacks, alter hunger, or otherwise change survival gameplay. The overhead display respects existing scoreboard teams. Leaving AFK preserves a newer tab name set by another plugin.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### Armored Elytras
 
@@ -125,15 +139,21 @@ Use the same player to drop both ingredients onto one anvil. If a plugin cancels
 
 These mechanics are a **clean-room implementation** and do not incorporate PaperTweaks source code. No special XP cost is charged for the custom anvil GUI combination.
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Persistent Passive Animal Drops
 
 This module extends the time that certain **naturally produced items** stay on the ground: chicken eggs (including blue and brown eggs), armadillo scutes, morning gifts from tamed cats, and slimeballs from pandas. The bundled lifetime is **1,800 seconds (30 minutes)**. An optional indefinite mode overrides that timer, but is disabled by default and logs a server warning because accumulated item entities can affect performance.
 
 Only qualifying item spawns are tracked. Detection uses the presence of an eligible nearby animal rather than a guaranteed producer identity, so an unrelated item that spawns very close to an animal may occasionally match. The plugin stores expiry metadata on tracked items; it does not make them invulnerable to pickup or destruction. Expiry is based on elapsed real-world time, including time when their chunks are unloaded.
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Unusual Block Breakage
 
 In **Survival mode**, a player can harvest and keep **budding amethyst** using a pickaxe enchanted with **Silk Touch**. Without Silk Touch, budding amethyst retains normal break/drop behaviour. The plugin observes the completed, uncancelled break; protection plugins can still prevent collection. Other unusual blocks are not supported by this module yet.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### Mob Silencing
 
@@ -150,6 +170,8 @@ Use a Name Tag renamed to any of the following **case-insensitive** values on a 
 A successful silence or unsilence operation consumes one triggering Name Tag in Survival by default, but not in Creative. No extra Name Tag is consumed if the operation does not change the mob's state. Silencing persists between restarts; unsilencing removes the stored silence state and restores the mob's normal sounds. Optional private feedback confirms successful changes.
 
 A configurable floating `[SILENCED]` text indicator follows silenced mobs with **independent per-tick tracking**, without becoming a passenger or replacing the mob's actual nametag. It can appear on unnamed mobs and is maintained near players within the configured visibility range. It does not change mob movement, damage, or normal rider/passenger behaviour.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### Stackable Consumables
 
@@ -175,13 +197,19 @@ Each item type can be enabled or disabled separately. Suspicious Stews with diff
 
 Cake remains a normal placeable cake block, eaten one slice at a time after placement. **Inventory-full cases, cauldron interactions, hopper/container automation, and lava buckets used as furnace fuel** merit additional testing. Existing items may need to be processed by the plugin before their new stack limits appear.
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Stackable boats and minecarts
 
 All vanilla **boats, rafts and chest-equipped variants**, plus **regular and specialized minecarts** (chest, hopper, TNT, etc.), can stack up to **16** by default. The two categories have independent limits (`boat-stack-size` and `minecart-stack-size`) and enable switches (`boats` and `minecarts`). Placing one vehicle should remove only one from its stack; vehicle placement, breaking and storage retain vanilla rules. Test stacked placements and breaking before production deployment.
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Consistent chat message prefix
 
 Plugin-originated instructional, status and help messages consistently use a **grey `[Vanilla+]` prefix** followed by **yellow text**. Custom AFK messages keep their configurable wording and internal formatting but their leading prefix is normalized. Public custom death announcements are intentionally unaffected.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### Welcome Book
 
@@ -214,6 +242,8 @@ If automatic delivery is suspended, check the console and `welcomebook/deliverie
 
 The administrator command `/vps reload` also reloads the Welcome Book. A malformed chapter keeps the last working edition active.
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Welcome Book dynamic lighting (experimental)
 
 The `welcome-book.dropped-book.dynamic-light` section enables **actual level-14 light** from
@@ -229,11 +259,15 @@ No light is placed if suitable empty air is unavailable. Excess sources are limi
 A server crash, hard kill or plugin conflict may leave light blocks until journal recovery;
 an unloaded chunk is cleaned only after it loads. This is not intended for Folia.
 
+<img src="assets/section-divider.svg" alt="" width="100%" />
+
 ## Requirements
 
 Use Paper 26.4.1 and Java 25. The build targets Paper API `26.4.1.build.88-beta`. Players need no client mods. Folia support is unverified.
 
 The suite runs on its own. It integrates with WayBridge, Nexora, Mark & Mantle, WorldGuard, LWC and DecentHolograms when present. A permissions manager such as LuckPerms is optional.
+
+<img src="assets/section-divider.svg" alt="" width="100%" />
 
 ## Installation and updating
 
@@ -243,6 +277,8 @@ The suite runs on its own. It integrates with WayBridge, Nexora, Mark & Mantle, 
 4. Review `config.yml`, `config-deathmessages.yml` and the sample chapters under `welcomebook/`. Use `/vps reload` after changing settings. Restart Paper for JAR upgrades.
 
 Existing values and custom death messages carry forward. Missing options are added during migration. Existing YAML files are backed up before a migration changes them. If a reload rejects either configuration file, correct the reported setting and try again. The previous working settings remain active.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### Build and verify
 
@@ -260,6 +296,8 @@ python3 tools/verify-release.py --build --tag release-1.6.0
 ```
 
 This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.0.jar` and `target/vanillaplussuite-1.6.0-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
+
+<img src="assets/section-divider.svg" alt="" width="100%" />
 
 ## Commands
 
@@ -280,6 +318,8 @@ Stand on the side you want to style and aim at the sign within the configured ra
 
 Waxed signs and registered WayBridge signs cannot be changed. Players may style recorded signs they own. Legacy or untracked signs require the administrative bypass permission. WorldGuard region rules and LWC locks still apply.
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Sign command tab completion
 
 `/sign` offers context-sensitive tab completion, filtered by the player's permissions and enabled configuration:
@@ -293,9 +333,13 @@ Waxed signs and registered WayBridge signs cannot be changed. Players may style 
 
 Autocomplete does not bypass wax, sign ownership, WayBridge protection or other command checks.
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Sign formatting syntax
 
 When the corresponding settings and permissions allow it, the sign editor accepts standard colour codes (`&aWelcome`), formatting (`&lImportant`), and RGB colours (`&#FF69B4Pink`). This module does not increase the vanilla sign character limit.
+
+<img src="assets/section-divider.svg" alt="" width="100%" />
 
 ## Permissions
 
@@ -311,9 +355,13 @@ When the corresponding settings and permissions allow it, the sign editor accept
 
 Permissions can be managed with LuckPerms. They do not override a disabled module.
 
+<img src="assets/section-divider.svg" alt="" width="100%" />
+
 ## Configuration
 
 See [module defaults](src/main/resources/config.yml), [death messages](src/main/resources/config-deathmessages.yml) and [starter handbook chapters](src/main/resources/welcomebook/). Most modules have an `enabled` toggle. The examples below use the bundled defaults except where an opt-in example is marked.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### Sign glow controls
 
@@ -329,6 +377,8 @@ sign-editing:
 ```
 
 Use `/sign glow` or `/sign unglow` to change the glow state of an eligible sign. Sign colouring and glowing also respect WayBridge protection when that plugin is installed.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### AFK detection
 
@@ -374,6 +424,8 @@ afk-detection:
 
 `position` supports `suffix` (`Steve [AFK]`) or `prefix` (`[AFK] Steve`). The example above uses a dark grey name and yellow marker. `notify-on-return: false` disables the *private* confirmation, while the two public messages remain enabled.
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Armored Elytras
 
 ```yaml
@@ -387,6 +439,8 @@ armored-elytras:
 ```
 
 The `anvil-combining` and `grindstone-separation` switches control **dropping items on blocks**; the `*-gui-*` switches independently control inventory GUI interactions.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### Iron doors and trapdoors
 
@@ -402,6 +456,8 @@ iron-door-interaction:
 ```
 
 In this example, iron doors and trapdoors automatically close **two seconds** after a player opens them. Both door halves stay synchronized, and powered blocks are not forcibly overridden when redstone protection is enabled. Mobs cannot manually right-click them via this module.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### Bee Colony Cooperation (experimental)
 
@@ -426,6 +482,8 @@ bee-colony-cooperation:
 
 Sharing uses vanilla pollen delivery rather than artificially generating honey; temporary home-hive redirection and return tracking are best-effort. Only loaded chunks are considered. Test with real bees before relying on it in production.
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Persistent passive animal drops
 
 ```yaml
@@ -442,6 +500,8 @@ persistent-passive-drops:
 ```
 
 The animal drop event identifies the producer. Finite stacks merge using the earlier expiry. Indefinite stacks merge only with other indefinite stacks. A finite lifetime is recommended on busy survival servers.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### End City shulker respawning
 
@@ -465,6 +525,8 @@ The default spacing allows shulkers four or more blocks apart, including directl
 
 The End world must allow monster spawning. Both `SPAWN_MOBS` and `SPAWN_MONSTERS` must be available and enabled, and the difficulty must permit monsters. Each spot must be inside a loaded city piece and the world border, 16–96 blocks from the nearest eligible player. A purpur block, purpur pillar or end stone bricks must support two clear blocks of air so the shell can open.
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Unusual block breakage
 
 ```yaml
@@ -474,6 +536,8 @@ unusual-block-breakage:
 ```
 
 Only Silk Touch **pickaxes** in Survival can retrieve budding amethyst with this option enabled.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### Other module settings
 
@@ -521,6 +585,8 @@ sign-editing:
 
 Death or chest coordinates are stored in player data for private delivery on respawn. The `grave-coordinates.send-on-death` key remains in the config but is not currently used to send a second message on death. Anvil preservation only *warns*; it does not prevent breaking. Tool durability warnings do not repair items.
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Mob silencing
 
 ```yaml
@@ -548,6 +614,8 @@ mob-silencing:
   notify-player: true
 ```
 
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Stackable consumables
 
 ```yaml
@@ -573,6 +641,8 @@ stackable-consumables:
 ```
 
 Existing `config.yml` files receive **missing configuration keys automatically** during startup and `/vps reload`; administrator-defined values are not replaced. The migration makes a dated backup before modifying an existing file. The stack size override is an item metadata feature; test compatibility with other inventory plugins.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
 
 ### Custom death messages (`config-deathmessages.yml`)
 
@@ -600,6 +670,8 @@ This is a **shortened example**, not the full configurable library. The complete
 
 Migration stops rather than overwriting invalid YAML, and the last backup can be restored manually if necessary. Bukkit's YAML writer attempts to preserve comments, although it may normalize YAML formatting when adding missing settings.
 
+<img src="assets/section-divider.svg" alt="" width="100%" />
+
 ## Design and compatibility notes
 
 - Intended for near-vanilla **Hard Survival**: AFK status is cosmetic/social, while Armored Elytras and Silk Touch budding-amethyst harvesting are explicit gameplay exceptions.
@@ -610,6 +682,8 @@ Migration stops rather than overwriting invalid YAML, and the last backup can be
 - Passive item lifetimes may increase entity counts; indefinite preservation should be used cautiously. Only the configured animals’ own product drops qualify.
 - Using workstations for Armored Elytras supports normal clicks and shift-clicks; test unusual third-party inventory interactions before production use.
 
+<img src="assets/section-divider.svg" alt="" width="100%" />
+
 ## Project information
 
 - **Plugin:** VanillaPlusSuite
@@ -617,6 +691,8 @@ Migration stops rather than overwriting invalid YAML, and the last backup can be
 - **Platform:** Paper
 - **Package:** `com.iruixos.vanillaplussuite`
 - This project includes AI-assisted code. Version 1.6.0 was checked on disposable Paper servers with simulated players. Test your own production settings on a staging server.
+
+<img src="assets/section-divider.svg" alt="" width="100%" />
 
 ## License
 
