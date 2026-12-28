@@ -12,6 +12,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.server.PluginEnableEvent;
 import org.bukkit.event.server.ServerCommandEvent;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.PluginDescriptionFile;
@@ -20,21 +21,31 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
 
 final class PluginListDisplay implements Listener {
     private static final String PERMISSION = "bukkit.command.plugins";
-    private static final Set<String> IN_HOUSE_NAMES = Set.of(
-            "duskweaver", "markandmantle", "nexora", "reapwright", "superintendent", "vanillaplussuite", "waybridge");
     private static final TextColor PAPER_COLOR = TextColor.color(2, 136, 209);
     private static final TextColor BUKKIT_COLOR = TextColor.color(237, 129, 6);
     private static final int PLUGINS_PER_ROW = 10;
 
     private final VanillaPlusSuite suite;
+    private final PluginSignatures signatures;
 
     PluginListDisplay(VanillaPlusSuite suite) {
+        this(suite, PluginSignatures.load(suite));
+    }
+
+    PluginListDisplay(VanillaPlusSuite suite, PluginSignatures signatures) {
         this.suite = suite;
+        this.signatures = signatures;
+        for (Plugin plugin : suite.getServer().getPluginManager().getPlugins()) {
+            signatures.observe(plugin);
+        }
+    }
+
+    @EventHandler
+    public void onPluginEnable(PluginEnableEvent event) {
+        signatures.observe(event.getPlugin());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -70,7 +81,7 @@ final class PluginListDisplay implements Listener {
         List<Plugin> paper = new ArrayList<>();
         List<Plugin> bukkit = new ArrayList<>();
         for (Plugin plugin : plugins) {
-            if (IN_HOUSE_NAMES.contains(plugin.getName().toLowerCase(Locale.ROOT))) {
+            if (signatures.verified(plugin)) {
                 inHouse.add(plugin);
             } else if (plugin.getPluginMeta() instanceof PluginDescriptionFile) {
                 bukkit.add(plugin);

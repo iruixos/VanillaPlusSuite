@@ -21,9 +21,9 @@
 
 Recover equipment from a private copper chest, spot ripe crops, protect pets and give new players a clickable handbook. Server owners can configure these features individually.
 
-**VanillaPlusSuite 1.6.0** runs on **Paper 26.4.1** with **Java 25**. Tested on build 88 beta. Players can use a vanilla **Minecraft Java Edition 26.4.1** client.
+**VanillaPlusSuite 1.6.1** runs on **Paper 26.4.1** with **Java 25**. Tested on build 88 beta. Players can use a vanilla **Minecraft Java Edition 26.4.1** client.
 
-[Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.0.md)
+[Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.1.md)
 
 <img src="assets/section-divider.svg" alt="" width="100%" />
 
@@ -51,9 +51,13 @@ Recover equipment from a private copper chest, spot ripe crops, protect pets and
 | **Mob Silencing** | Silence or unsilence mobs using specially named Name Tags, with a floating `[SILENCED]` indicator that preserves their real nametags. |
 | **Stackable Consumables** | Stack stews and soups, water, lava, milk and powder snow buckets, cake, boats and minecarts; default 16-item stacks, with appropriate bowl and bucket returns. |
 | **Welcome Book** *(experimental)* | Gives new and existing players an Epic, clickable YAML-managed handbook with backfill, administrator replacements and protected dropped copies. |
-| **Plugin List** | Groups installed in-house plugins, including Mark & Mantle and Superintendent, under **iruixos Plugins** for `/plugins` and `/pl`. Uses light purple in-game and plain text in the server console. |
+| **Plugin List** | Groups verified builds, including `iruixosCourier`, under **iruixos Plugins** in `/plugins` and `/pl`. Players see a light purple heading. The console uses plain text. |
 
 The custom plugin list is always active and uses the existing `bukkit.command.plugins` permission. Use `/bukkit:plugins` for Paper's original list.
+
+VanillaPlusSuite checks the installed JAR against the plugin’s pinned public key in the background. It reads a matching `.jar.sig` beside the JAR or the signature retained by Courier 0.1.1 and later. This build also includes signatures for its companion releases and exact SHA-256 checksums for selected older builds, including Superintendent. A name alone never qualifies. While verification is pending, or if it fails, the plugin stays in its normal Paper or Bukkit group.
+
+For manual installs, keep a matching `.jar.sig` beside each JAR, including VanillaPlusSuite itself. If you rename the JAR, rename its signature to match. Restart Paper after adding signatures. Verification is local and affects only the list. It does not control which plugins Paper loads.
 
 <img src="assets/subsection-divider.svg" alt="" width="100%" />
 
@@ -271,9 +275,11 @@ The suite runs on its own. It integrates with WayBridge, Nexora, Mark & Mantle, 
 
 ## Installation and updating
 
+This release includes a detached Ed25519 signature. For a manual install, keep `vanillaplussuite-1.6.1.jar.sig` beside `vanillaplussuite-1.6.1.jar` in `plugins/` for VanillaPlusSuite’s verified plugin list. [iruixos Courier](https://github.com/iruixos/Courier) verifies and retains the signature when it stages an update.
+
 1. Stop Paper and back up the worlds, player data and complete `plugins/VanillaPlusSuite/` directory together. Keep the previous JAR outside the plugins folder.
-2. Put **one** copy of `vanillaplussuite-1.6.0.jar` in `plugins/`. Keep the existing data directory on upgrades.
-3. Start Paper. Confirm the startup banner reports 1.6.0 and review any warnings before admitting players.
+2. Put **one** copy of `vanillaplussuite-1.6.1.jar` in `plugins/`. Keep the existing data directory on upgrades.
+3. Start Paper. Confirm the startup banner reports 1.6.1 and review any warnings before admitting players.
 4. Review `config.yml`, `config-deathmessages.yml` and the sample chapters under `welcomebook/`. Use `/vps reload` after changing settings. Restart Paper for JAR upgrades.
 
 Existing values and custom death messages carry forward. Missing options are added during migration. Existing YAML files are backed up before a migration changes them. If a reload rejects either configuration file, correct the reported setting and try again. The previous working settings remain active.
@@ -292,10 +298,10 @@ python3 tools/verify-release.py
 For release preparation, run the following in a clean checkout of `main` with Python 3.10 or later.
 
 ```bash
-python3 tools/verify-release.py --build --tag release-1.6.0
+python3 tools/verify-release.py --build --tag release-1.6.1
 ```
 
-This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.0.jar` and `target/vanillaplussuite-1.6.0-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
+This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.1.jar` and `target/vanillaplussuite-1.6.1-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
 
 <img src="assets/section-divider.svg" alt="" width="100%" />
 
