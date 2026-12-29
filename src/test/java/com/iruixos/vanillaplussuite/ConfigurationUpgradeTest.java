@@ -33,6 +33,7 @@ class ConfigurationUpgradeTest {
 
     @ParameterizedTest @ValueSource(strings = {
             "death-chests: false", "harvest-indicators:\n  particle-chance: .NaN",
+            "experience-bottle-recipe:\n  enabled: 'false'",
             "inventory-totems:\n  enabled: 'true'", "afk-detection:\n  manual-cooldown:\n    steps-seconds: [1, text]",
             "death-messages:\n  messages: false", "mob-silencing:\n  trigger-names: [x, 0]", ""
     })
@@ -42,6 +43,20 @@ class ConfigurationUpgradeTest {
         assertEquals(input, Files.readString(main));
         assertFalse(Files.exists(messages));
         assertNull(settings.getConfig());
+    }
+
+    @Test void experienceBottleRecipeAddsOnlyOneToggleAndPreservesOptOut() throws Exception {
+        Files.writeString(main, "inventory-totems:\n  enabled: true\n");
+        settings.reloadAndMigrate();
+        var config = YamlConfiguration.loadConfiguration(main.toFile());
+        var recipe = config.getConfigurationSection("experience-bottle-recipe");
+        assertNotNull(recipe);
+        assertEquals(java.util.Map.of("enabled", true), recipe.getValues(false));
+        assertTrue(config.getBoolean("inventory-totems.enabled"));
+        recipe.set("enabled", false);
+        config.save(main.toFile());
+        settings.reloadAndMigrate();
+        assertEquals(false, YamlConfiguration.loadConfiguration(main.toFile()).get("experience-bottle-recipe.enabled"));
     }
 
     @Test void aBadCategoryKeepsThePreviousMessagesAndLeavesBothFilesAlone() throws Exception {

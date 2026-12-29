@@ -21,9 +21,9 @@
 
 Recover equipment from a private copper chest, spot ripe crops, protect pets and give new players a clickable handbook. Server owners can configure these features individually.
 
-**VanillaPlusSuite 1.6.2** runs on **Paper 26.4.1** with **Java 25**. Tested on build 88 beta. Players can use a vanilla **Minecraft Java Edition 26.4.1** client.
+**VanillaPlusSuite 1.6.3** runs on **Paper 26.4.1** with **Java 25**. Tested on build 88 beta. Players can use a vanilla **Minecraft Java Edition 26.4.1** client.
 
-[Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.2.md)
+[Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Bottle recipe](#bottles-o-enchanting) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.3.md)
 
 <img src="assets/section-divider.svg" alt="" width="100%" />
 
@@ -50,6 +50,7 @@ Recover equipment from a private copper chest, spot ripe crops, protect pets and
 | **End City Shulker Respawning** | Lets shulkers return to generated End Cities when Survival or Adventure players visit, including cities cleared before the module was enabled. Off by default. |
 | **Unusual Block Breakage** | Recover budding amethyst in Survival using a Silk Touch pickaxe. |
 | **Mob Silencing** | Silence or unsilence mobs using specially named Name Tags, with a floating `[SILENCED]` indicator that preserves their real nametags. |
+| **Bottles o' Enchanting** | Collect sculk, glowstone and a glass bottle to discover a recipe that yields six bottles at a crafting table or in a Crafter. |
 | **Stackable Consumables** | Stack stews and soups, water, lava, milk and powder snow buckets, cake, boats and minecarts; default 16-item stacks, with appropriate bowl and bucket returns. |
 | **Welcome Book** *(experimental)* | Gives new and existing players an Epic, clickable YAML-managed handbook with backfill, administrator replacements and protected dropped copies. |
 | **Plugin List** | Groups verified builds, including `iruixosCourier`, under **iruixos Plugins** in `/plugins` and `/pl`. Players see a light purple heading. The console uses plain text. |
@@ -178,6 +179,22 @@ A configurable floating `[SILENCED]` text indicator follows silenced mobs with *
 
 <img src="assets/subsection-divider.svg" alt="" width="100%" />
 
+### Bottles o' Enchanting
+
+Collect **one sculk block, one glowstone block and one glass bottle** in any order. The recipe appears in your recipe book when you collect the last ingredient. You can put the others away between trips. Your progress survives logouts and server restarts.
+
+Use this 3×3 layout to make **six [Bottles o' Enchanting](https://minecraft.wiki/w/Bottle_o%27_Enchanting)**.
+
+| Left | Middle | Right |
+| :---: | :---: | :---: |
+| Sculk | Glowstone | Sculk |
+| Glowstone | **Glass bottle** | Glowstone |
+| Sculk | Glowstone | Sculk |
+
+Each craft consumes four sculk blocks, four glowstone blocks and one empty glass bottle. A [Crafter](https://minecraft.wiki/w/Crafter) with all nine slots enabled uses the same layout and makes one batch per redstone pulse. Automation works independently of players' recipe books.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Stackable Consumables
 
 The following items can stack to **16 by default**, with separate configurable maximums for stews and soups, filled buckets, cake, boats, and minecarts:
@@ -276,11 +293,11 @@ The suite runs on its own. It integrates with WayBridge, Nexora, Mark & Mantle, 
 
 ## Installation and updating
 
-This release includes a detached Ed25519 signature. For a manual install, keep `vanillaplussuite-1.6.2.jar.sig` beside `vanillaplussuite-1.6.2.jar` in `plugins/` for VanillaPlusSuite’s verified plugin list. [iruixos Courier](https://github.com/iruixos/Courier) verifies and retains the signature when it stages an update.
+This release includes a detached Ed25519 signature. For a manual install, keep `vanillaplussuite-1.6.3.jar.sig` beside `vanillaplussuite-1.6.3.jar` in `plugins/` for VanillaPlusSuite’s verified plugin list. [iruixos Courier](https://github.com/iruixos/Courier) verifies and retains the signature when it stages an update.
 
 1. Stop Paper and back up the worlds, player data and complete `plugins/VanillaPlusSuite/` directory together. Keep the previous JAR outside the plugins folder.
-2. Put **one** copy of `vanillaplussuite-1.6.2.jar` in `plugins/`. Keep the existing data directory on upgrades.
-3. Start Paper. Confirm the startup banner reports 1.6.2 and review any warnings before admitting players.
+2. Put **one** copy of `vanillaplussuite-1.6.3.jar` in `plugins/`. Keep the existing data directory on upgrades.
+3. Start Paper. Confirm the startup banner reports 1.6.3 and review any warnings before admitting players.
 4. Review `config.yml`, `config-deathmessages.yml` and the sample chapters under `welcomebook/`. Use `/vps reload` after changing settings. Restart Paper for JAR upgrades.
 
 Existing values and custom death messages carry forward. Missing options are added during migration. Existing YAML files are backed up before a migration changes them. If a reload rejects either configuration file, correct the reported setting and try again. The previous working settings remain active.
@@ -299,10 +316,10 @@ python3 tools/verify-release.py
 For release preparation, run the following in a clean checkout of `main` with Python 3.10 or later.
 
 ```bash
-python3 tools/verify-release.py --build --tag release-1.6.2
+python3 tools/verify-release.py --build --tag release-1.6.3
 ```
 
-This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.2.jar` and `target/vanillaplussuite-1.6.2-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
+This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.3.jar` and `target/vanillaplussuite-1.6.3-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
 
 <img src="assets/section-divider.svg" alt="" width="100%" />
 
@@ -624,6 +641,17 @@ mob-silencing:
   consume-name-tag: true
   notify-player: true
 ```
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
+### Experience bottle recipe
+
+```yaml
+experience-bottle-recipe:
+  enabled: true
+```
+
+Set `enabled` to `false` and run `/vps reload` to disable the recipe at crafting tables and in Crafters. Players keep the progress they earned while the recipe was enabled. The plugin checks items already in a player's inventory on join and when you enable the recipe.
 
 <img src="assets/subsection-divider.svg" alt="" width="100%" />
 

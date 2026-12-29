@@ -50,6 +50,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
     private MobSilencing mobSilencing;
     private EndCityShulkers endCityShulkers;
     private StackableConsumables stackableConsumables;
+    private ExperienceBottleRecipe experienceBottleRecipe;
     private WelcomeBook welcomeBook;
     private DeathMessagesConfig deathMessagesConfig;
     private DeathChests deathChests;
@@ -104,6 +105,9 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         stackableConsumables = new StackableConsumables(this);
         getServer().getPluginManager().registerEvents(stackableConsumables, this);
         stackableConsumables.restart();
+        experienceBottleRecipe = new ExperienceBottleRecipe(this);
+        getServer().getPluginManager().registerEvents(experienceBottleRecipe, this);
+        experienceBottleRecipe.refresh();
         welcomeBook = new WelcomeBook(this);
         getServer().getPluginManager().registerEvents(welcomeBook, this);
         welcomeBook.start();
@@ -142,6 +146,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         if (mobSilencing != null) mobSilencing.stop();
         if (endCityShulkers != null) endCityShulkers.stop();
         if (stackableConsumables != null) stackableConsumables.stop();
+        if (experienceBottleRecipe != null) experienceBottleRecipe.stop();
         if (welcomeBook != null) welcomeBook.stop();
     }
 
@@ -231,6 +236,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             mobSilencing.restart();
             endCityShulkers.restart();
             stackableConsumables.restart();
+            experienceBottleRecipe.refresh();
             boolean bookReady = welcomeBook.reload();
             PluginMessages.send(sender, bookReady ? "VanillaPlusSuite configuration reloaded."
                     : "VanillaPlusSuite reloaded. The Welcome Book chapter configuration was rejected; check the console.");

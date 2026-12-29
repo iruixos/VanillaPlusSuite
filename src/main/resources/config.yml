@@ -88,6 +88,11 @@ death-chests:
 inventory-totems:
   enabled: false
 
+# Learn the recipe after collecting sculk, glowstone and a glass bottle in any order.
+# Four sculk corners, four glowstone edges and one glass bottle yield six Bottles o' Enchanting.
+experience-bottle-recipe:
+  enabled: true
+
 # -----------------------------------------------------------------------------
 # Tool Durability Warning
 # -----------------------------------------------------------------------------
