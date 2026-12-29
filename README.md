@@ -185,11 +185,9 @@ Collect **one sculk block, one glowstone block and one glass bottle** in any ord
 
 Use this 3×3 layout to make **six [Bottles o' Enchanting](https://minecraft.wiki/w/Bottle_o%27_Enchanting)**.
 
-| Left | Middle | Right |
-| :---: | :---: | :---: |
-| Sculk | Glowstone | Sculk |
-| Glowstone | **Glass bottle** | Glowstone |
-| Sculk | Glowstone | Sculk |
+<p align="center">
+  <img src="assets/recipes/experience-bottle.png" alt="Craft six Bottles o' Enchanting with sculk in all four corners, glowstone in the four edge slots and a glass bottle in the centre." width="704" />
+</p>
 
 Each craft consumes four sculk blocks, four glowstone blocks and one empty glass bottle. A [Crafter](https://minecraft.wiki/w/Crafter) with all nine slots enabled uses the same layout and makes one batch per redstone pulse. Automation works independently of players' recipe books.
 

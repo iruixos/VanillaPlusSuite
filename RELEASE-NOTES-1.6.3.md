@@ -4,11 +4,9 @@
 
 **Craft six Bottles o' Enchanting** at a crafting table or in a Crafter.
 
-| Left | Middle | Right |
-| :---: | :---: | :---: |
-| Sculk | Glowstone | Sculk |
-| Glowstone | **Glass bottle** | Glowstone |
-| Sculk | Glowstone | Sculk |
+<p align="center">
+  <img src="assets/recipes/experience-bottle.png" alt="Craft six Bottles o' Enchanting with sculk in all four corners, glowstone in the four edge slots and a glass bottle in the centre." width="704" />
+</p>
 
 To unlock the recipe in your book, collect one sculk block, one glowstone block and one glass bottle in any order. You can store the first two before finding the third. Progress carries over between sessions.
 
