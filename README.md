@@ -21,9 +21,9 @@
 
 Recover equipment from a private copper chest, spot ripe crops, protect pets and give new players a clickable handbook. Server owners can configure these features individually.
 
-**VanillaPlusSuite 1.6.3** runs on **Paper 26.4.1** with **Java 25**. Tested on build 88 beta. Players can use a vanilla **Minecraft Java Edition 26.4.1** client.
+**VanillaPlusSuite 1.6.4** runs on **Paper 26.4.1** with **Java 25**. Tested on build 88 beta. Players can use a vanilla **Minecraft Java Edition 26.4.1** client.
 
-[Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Bottle recipe](#bottles-o-enchanting) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.3.md)
+[Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Fences and walls](#fences-and-walls) · [Bottle recipe](#bottles-o-enchanting) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.4.md)
 
 <img src="assets/section-divider.svg" alt="" width="100%" />
 
@@ -50,6 +50,7 @@ Recover equipment from a private copper chest, spot ripe crops, protect pets and
 | **End City Shulker Respawning** | Lets shulkers return to generated End Cities when Survival or Adventure players visit, including cities cleared before the module was enabled. Off by default. |
 | **Unusual Block Breakage** | Recover budding amethyst in Survival using a Silk Touch pickaxe. |
 | **Mob Silencing** | Silence or unsilence mobs using specially named Name Tags, with a floating `[SILENCED]` indicator that preserves their real nametags. |
+| **Fences and walls** | Extend fence rails to a neighbouring wall. The wall keeps its vanilla shape. Off by default. |
 | **Bottles o' Enchanting** | Collect sculk, glowstone and a glass bottle to discover a recipe that yields six bottles at a crafting table or in a Crafter. |
 | **Stackable Consumables** | Stack stews and soups, water, lava, milk and powder snow buckets, cake, boats and minecarts; default 16-item stacks, with appropriate bowl and bucket returns. |
 | **Welcome Book** *(experimental)* | Gives new and existing players an Epic, clickable YAML-managed handbook with backfill, administrator replacements and protected dropped copies. |
@@ -179,6 +180,28 @@ A configurable floating `[SILENCED]` text indicator follows silenced mobs with *
 
 <img src="assets/subsection-divider.svg" alt="" width="100%" />
 
+### Fences and walls
+
+A Poplar Fence can meet a Stone Brick Wall under a lantern. Both rails use the fence material, all the way to the stone. The wall keeps its shape and connects to other blocks as usual.
+
+| Vanilla · off | Fence rails · on |
+| :---: | :---: |
+| ![Separate Poplar Fence and Stone Brick Wall with a lantern](assets/fence-walls/disabled.png) | ![Two Poplar Fence rails end at the same stone post](assets/fence-walls/enabled.png) |
+
+To enable the feature, change the existing section in `plugins/VanillaPlusSuite/config.yml` and run `/vps reload`.
+
+```yaml
+fence-wall-connections:
+  enabled: true
+```
+
+- Place any fence beside any wall at the same height, in either order. Nether Brick Fences work too. Diagonal and vertical neighbours stay separate.
+- Existing builds update in small batches as their chunks load. After an editor changes blocks without physics, run `/vps reload` to recheck loaded builds.
+- Set `enabled` back to `false` and run `/vps reload` to restore vanilla behaviour. The suite clears its own joins in loaded areas and handles other areas when their chunks next load. Keep the plugin installed during this step.
+- Players need only the ordinary client. The real fence arm blocks player movement. Temporary block displays fill the last few pixels to the wall, so those pixels have no separate hitbox. Entity visibility settings can affect them at a distance.
+
+<img src="assets/subsection-divider.svg" alt="" width="100%" />
+
 ### Bottles o' Enchanting
 
 Collect **one sculk block, one glowstone block and one glass bottle** in any order. The recipe appears in your recipe book when you collect the last ingredient. You can put the others away between trips. Your progress survives logouts and server restarts.
@@ -291,11 +314,11 @@ The suite runs on its own. It integrates with WayBridge, Nexora, Mark & Mantle, 
 
 ## Installation and updating
 
-This release includes a detached Ed25519 signature. For a manual install, keep `vanillaplussuite-1.6.3.jar.sig` beside `vanillaplussuite-1.6.3.jar` in `plugins/` for VanillaPlusSuite’s verified plugin list. [iruixos Courier](https://github.com/iruixos/Courier) verifies and retains the signature when it stages an update.
+This release includes a detached Ed25519 signature. For a manual install, keep `vanillaplussuite-1.6.4.jar.sig` beside `vanillaplussuite-1.6.4.jar` in `plugins/` for VanillaPlusSuite’s verified plugin list. [iruixos Courier](https://github.com/iruixos/Courier) verifies and retains the signature when it stages an update.
 
 1. Stop Paper and back up the worlds, player data and complete `plugins/VanillaPlusSuite/` directory together. Keep the previous JAR outside the plugins folder.
-2. Put **one** copy of `vanillaplussuite-1.6.3.jar` in `plugins/`. Keep the existing data directory on upgrades.
-3. Start Paper. Confirm the startup banner reports 1.6.3 and review any warnings before admitting players.
+2. Put **one** copy of `vanillaplussuite-1.6.4.jar` in `plugins/`. Keep the existing data directory on upgrades.
+3. Start Paper. Confirm the startup banner reports 1.6.4 and review any warnings before admitting players.
 4. Review `config.yml`, `config-deathmessages.yml` and the sample chapters under `welcomebook/`. Use `/vps reload` after changing settings. Restart Paper for JAR upgrades.
 
 Existing values and custom death messages carry forward. Missing options are added during migration. Existing YAML files are backed up before a migration changes them. If a reload rejects either configuration file, correct the reported setting and try again. The previous working settings remain active.
@@ -314,10 +337,10 @@ python3 tools/verify-release.py
 For release preparation, run the following in a clean checkout of `main` with Python 3.10 or later.
 
 ```bash
-python3 tools/verify-release.py --build --tag release-1.6.3
+python3 tools/verify-release.py --build --tag release-1.6.4
 ```
 
-This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.3.jar` and `target/vanillaplussuite-1.6.3-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
+This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.4.jar` and `target/vanillaplussuite-1.6.4-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
 
 <img src="assets/section-divider.svg" alt="" width="100%" />
 

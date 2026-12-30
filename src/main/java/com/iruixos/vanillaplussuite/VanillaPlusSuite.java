@@ -51,6 +51,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
     private EndCityShulkers endCityShulkers;
     private StackableConsumables stackableConsumables;
     private ExperienceBottleRecipe experienceBottleRecipe;
+    private FenceWallConnections fenceWallConnections;
     private WelcomeBook welcomeBook;
     private DeathMessagesConfig deathMessagesConfig;
     private DeathChests deathChests;
@@ -108,6 +109,9 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         experienceBottleRecipe = new ExperienceBottleRecipe(this);
         getServer().getPluginManager().registerEvents(experienceBottleRecipe, this);
         experienceBottleRecipe.refresh();
+        fenceWallConnections = new FenceWallConnections(this);
+        getServer().getPluginManager().registerEvents(fenceWallConnections, this);
+        fenceWallConnections.refresh();
         welcomeBook = new WelcomeBook(this);
         getServer().getPluginManager().registerEvents(welcomeBook, this);
         welcomeBook.start();
@@ -147,6 +151,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         if (endCityShulkers != null) endCityShulkers.stop();
         if (stackableConsumables != null) stackableConsumables.stop();
         if (experienceBottleRecipe != null) experienceBottleRecipe.stop();
+        if (fenceWallConnections != null) fenceWallConnections.stop();
         if (welcomeBook != null) welcomeBook.stop();
     }
 
@@ -237,6 +242,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             endCityShulkers.restart();
             stackableConsumables.restart();
             experienceBottleRecipe.refresh();
+            fenceWallConnections.refresh();
             boolean bookReady = welcomeBook.reload();
             PluginMessages.send(sender, bookReady ? "VanillaPlusSuite configuration reloaded."
                     : "VanillaPlusSuite reloaded. The Welcome Book chapter configuration was rejected; check the console.");

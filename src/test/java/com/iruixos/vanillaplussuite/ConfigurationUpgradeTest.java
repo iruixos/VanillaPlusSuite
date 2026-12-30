@@ -33,6 +33,7 @@ class ConfigurationUpgradeTest {
 
     @ParameterizedTest @ValueSource(strings = {
             "death-chests: false", "harvest-indicators:\n  particle-chance: .NaN",
+            "fence-wall-connections:\n  enabled: 'true'", "fence-wall-connections: false",
             "experience-bottle-recipe:\n  enabled: 'false'",
             "inventory-totems:\n  enabled: 'true'", "afk-detection:\n  manual-cooldown:\n    steps-seconds: [1, text]",
             "death-messages:\n  messages: false", "mob-silencing:\n  trigger-names: [x, 0]", ""
@@ -43,6 +44,25 @@ class ConfigurationUpgradeTest {
         assertEquals(input, Files.readString(main));
         assertFalse(Files.exists(messages));
         assertNull(settings.getConfig());
+    }
+
+    @Test void mixedConnectionsDefaultOffAndCanBeEnabledWithoutLosingOtherSettings() throws Exception {
+        String old = "inventory-totems:\n  enabled: true\nexperience-bottle-recipe:\n  enabled: false\n";
+        Files.writeString(main, old);
+        settings.reloadAndMigrate();
+        try (var backups = Files.newDirectoryStream(directory, "config.yml.backup-*")) {
+            assertEquals(old, Files.readString(backups.iterator().next()));
+        }
+        var config = YamlConfiguration.loadConfiguration(main.toFile());
+        var section = config.getConfigurationSection("fence-wall-connections");
+        assertNotNull(section);
+        assertEquals(java.util.Map.of("enabled", false), section.getValues(false));
+        assertTrue(config.getBoolean("inventory-totems.enabled"));
+        assertFalse(config.getBoolean("experience-bottle-recipe.enabled"));
+        section.set("enabled", true);
+        config.save(main.toFile());
+        settings.reloadAndMigrate();
+        assertEquals(true, YamlConfiguration.loadConfiguration(main.toFile()).get("fence-wall-connections.enabled"));
     }
 
     @Test void experienceBottleRecipeAddsOnlyOneToggleAndPreservesOptOut() throws Exception {

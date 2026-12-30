@@ -88,6 +88,11 @@ death-chests:
 inventory-totems:
   enabled: false
 
+# Join fences and walls side by side, including existing builds as chunks load.
+# Enable with true and /vps reload. Set false to remove the suite's joins as chunks load.
+fence-wall-connections:
+  enabled: false
+
 # Learn the recipe after collecting sculk, glowstone and a glass bottle in any order.
 # Four sculk corners, four glowstone edges and one glass bottle yield six Bottles o' Enchanting.
 experience-bottle-recipe:
