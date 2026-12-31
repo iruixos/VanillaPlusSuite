@@ -174,7 +174,7 @@ public class DeathChestCheck {
                                     .b);
             when(b.getType()).thenAnswer(c -> type);
             when(b.isEmpty()).thenAnswer(c -> type.isAir());
-            when(b.getBlockData()).thenAnswer(c -> blockData);
+            when(b.getBlockData()).thenAnswer(c -> blockData.clone());
             when(b.getState()).thenAnswer(c -> state);
             when(b.getState(anyBoolean())).thenAnswer(c -> state);
             doAnswer(c -> {
@@ -185,7 +185,12 @@ public class DeathChestCheck {
                     .setType(any(Material.class), anyBoolean());
             doAnswer(c -> {
                 BlockData d = c.getArgument(0);
-                set(d.getMaterial());
+                if (DeathSites.copper(type) && DeathSites.copper(d.getMaterial())) {
+                    var old = ((org.bukkit.craftbukkit.block.data.CraftBlockData) blockData).getState();
+                    var next = ((org.bukkit.craftbukkit.block.data.CraftBlockData) d).getState();
+                    require(next.shouldChangedStateKeepBlockEntity(old), "native copper aging retains inventory and marker");
+                    type = d.getMaterial();
+                } else set(d.getMaterial());
                 blockData = d;
                 return null;
             })
@@ -224,12 +229,7 @@ public class DeathChestCheck {
             when(newState.getType()).thenReturn(next);
             var event = new BlockFormEvent(b, newState);
             guards.form(event);
-            require(!event.isCancelled(), "natural weathering allowed from " + type + " to " + next);
-            var previous = ((org.bukkit.craftbukkit.block.data.CraftBlockData)blockData).getState();
-            var aged = ((org.bukkit.craftbukkit.block.data.CraftBlockData)next.createBlockData()).getState();
-            require(aged.shouldChangedStateKeepBlockEntity(previous), "native copper aging retains inventory and marker");
-            type = next;
-            blockData = next.createBlockData();
+            require(event.isCancelled(), "random tick cannot change a protected marker to " + next);
         }
     }
     Player player(String name) {
@@ -297,8 +297,7 @@ public class DeathChestCheck {
                 "two signs");
         require(graves.at(b).date().equals("29/11/26 12:56"), "requested timestamp");
         cell(s.x(), s.y(), s.z()).weather(Material.EXPOSED_COPPER_CHEST);
-        cell(s.x(), s.y(), s.z()).weather(Material.WEATHERED_COPPER_CHEST);
-        cell(s.x(), s.y(), s.z()).weather(Material.OXIDIZED_COPPER_CHEST);
+        require(b.getType() == Material.COPPER_CHEST, "fresh marker ignores random ticks");
         var replacement = mock(BlockState.class);
         when(replacement.getType()).thenReturn(Material.ICE);
         var replacementEvent = new BlockFormEvent(b, replacement);
@@ -401,6 +400,67 @@ public class DeathChestCheck {
         loaded = true;
         graves.reload();
     }
+    void pair(Block west, Block east, Material grade) {
+        var a = (org.bukkit.block.data.type.Chest) west.getBlockData();
+        var b = (org.bukkit.block.data.type.Chest) east.getBlockData();
+        require(west.getType() == grade && east.getType() == grade && a.getFacing() == BlockFace.SOUTH
+                        && b.getFacing() == BlockFace.SOUTH && a.getType() == org.bukkit.block.data.type.Chest.Type.RIGHT
+                        && b.getType() == org.bukkit.block.data.type.Chest.Type.LEFT,
+                "one double at age " + grade + " got " + a + " " + b);
+    }
+    void selectedStacks() throws Exception {
+        var p = player("Chooser");
+        var inv = p.getInventory();
+        var rare = guildArmor();
+        var drops = List.of(new DeathItems.Drop(ItemStack.of(Material.DIAMOND, 9), 40), new DeathItems.Drop(rare, 38));
+        var half = DeathItems.take(inv, drops, 0, true);
+        require(half.moved() == 5 && half.contents()[0].getAmount() == 5 && half.remaining().getFirst().slot() == 40
+                        && half.remaining().getFirst().item().getAmount() == 4 && half.remaining().get(1).item().equals(rare)
+                        && inv.isEmpty() && drops.getFirst().item().getAmount() == 9, "odd split on copies");
+        inv.setContents(half.contents());
+        var gear = DeathItems.take(inv, half.remaining(), 1, true);
+        require(gear.contents()[1].equals(rare) && gear.remaining().size() == 1 && gear.moved() == 1,
+                "selected unstackable keeps its exact bytes and goes to storage");
+        inv.setContents(gear.contents());
+        require(inv.getChestplate() == null || inv.getChestplate().isEmpty(), "manual recovery never equips armor");
+        for (int i = 0; i < 36; i++) inv.setItem(i, ItemStack.of(Material.STONE, 64));
+        var full = DeathItems.take(inv, drops, 0, false);
+        require(full.moved() == 0 && full.remaining().equals(drops), "full inventory leaves selected loot in escrow");
+        inv.setItem(22, ItemStack.of(Material.DIAMOND, 62));
+        var partial = DeathItems.take(inv, drops, 0, true);
+        require(partial.moved() == 2 && partial.contents()[22].getAmount() == 64
+                        && partial.remaining().getFirst().item().getAmount() == 7 && partial.remaining().getFirst().slot() == 40,
+                "only the amount that fits is removed");
+        var rest = DeathItems.plan(inv, partial.remaining(), true);
+        require(rest.contents()[40].getAmount() == 7 && rest.contents()[38].equals(rare) && rest.remaining().isEmpty(),
+                "quick recovery can still equip unclaimed gear");
+    }
+
+    void legacyPairs() throws Exception {
+        var p = player("Upgrade");
+        var e = die(p, Collections.nCopies(28, ItemStack.of(Material.IRON_INGOT)));
+        var west = graves.location(e).getBlock();
+        var east = west.getRelative(BlockFace.EAST);
+        var side = east.getRelative(BlockFace.EAST);
+        var single = org.bukkit.block.data.type.Chest.Type.SINGLE;
+        west.setBlockData(Material.WEATHERED_COPPER_CHEST.createBlockData(), false);
+        east.setBlockData(Material.EXPOSED_COPPER_CHEST.createBlockData(), false);
+        side.setBlockData(Material.COPPER_CHEST.createBlockData(), false);
+        var locked = (Chest) east.getState(false);
+        when(locked.isLocked()).thenReturn(true);
+        graves.reload();
+        require(((org.bukkit.block.data.type.Chest) west.getBlockData()).getType() == single,
+                "native lock keeps the old halves separate");
+        when(locked.isLocked()).thenReturn(false);
+        graves.reload();
+        pair(west, east, Material.COPPER_CHEST);
+        require(((org.bukkit.block.data.type.Chest) side.getBlockData()).getType() == single,
+                "ordinary neighbour remains single");
+        click(p, west);
+        require(p.getInventory().contains(Material.IRON_INGOT, 28) && graves.at(west) == null
+                        && side.getType() == Material.COPPER_CHEST, "recover joined grave without touching neighbours");
+        side.setType(Material.AIR, false);
+    }
     void expiry() throws Exception {
         var p = player("Late");
         var stranger = player("Looter");
@@ -416,12 +476,26 @@ public class DeathChestCheck {
                 "copper and overflow");
         require(b.getRelative(BlockFace.WEST).getState() instanceof Sign,
                 "missing optional hologram provider falls back to signs");
-        time.instant = time.instant.plus(Duration.ofHours(72)).minusMillis(1);
+        var east = b.getRelative(BlockFace.EAST);
+        pair(b, east, Material.COPPER_CHEST);
+        time.instant = time.instant.plus(Duration.ofHours(24));
+        graves.reload();
+        pair(b, east, Material.EXPOSED_COPPER_CHEST);
+        cell(s.x(), s.y(), s.z()).weather(Material.WEATHERED_COPPER_CHEST);
+        loaded = false;
+        time.instant = time.instant.plus(Duration.ofHours(48)).minusMillis(1);
+        graves.reload();
+        pair(b, east, Material.EXPOSED_COPPER_CHEST);
+        loaded = true;
+        graves.load(new ChunkLoadEvent(chunk, false));
+        pair(b, east, Material.WEATHERED_COPPER_CHEST);
+        cell(s.x(), s.y(), s.z()).weather(Material.OXIDIZED_COPPER_CHEST);
         click(stranger, b);
         require(stranger.getInventory().isEmpty(), "private until deadline");
         time.instant = time.instant.plusMillis(1);
         var broken = new BlockBreakEvent(b, stranger);
         guards.breakBlock(broken);
+        pair(b, east, Material.OXIDIZED_COPPER_CHEST);
         require(!broken.isCancelled() && !graves.intersects(world, s.bounds()), "exact deadline permits natural break");
         golem(b);
         var first = cell(s.x(), s.y(), s.z()).inventory;
@@ -432,10 +506,22 @@ public class DeathChestCheck {
         boot();
         graves.load(new ChunkLoadEvent(chunk, false));
         require(first.getItem(0) == null, "public loot not replenished after restart");
-        click(stranger, b.getRelative(BlockFace.DOWN));
-        require(stranger.getInventory().all(Material.ENDER_PEARL).values().stream().mapToInt(ItemStack::getAmount).sum()
-                        == 32 * 16,
-                "public claim via glowstone");
+        try (var menus = mockStatic(DeathChestMenu.class)) {
+            var westBox = (Chest) b.getState(false);
+            var eastBox = (Chest) east.getState(false);
+            click(stranger, b.getRelative(BlockFace.DOWN));
+            menus.verify(() -> DeathChestMenu.openPublic(stranger, westBox));
+            when(stranger.isSneaking()).thenReturn(true);
+            click(stranger, east);
+            menus.verify(() -> DeathChestMenu.openPublic(stranger, eastBox));
+        }
+        require(stranger.getInventory().isEmpty() && first.getItem(1) != null && second.getItem(5) != null,
+                "public chest opens without taking items in either stance");
+        first.clear();
+        second.clear();
+        graves.reload();
+        require(graves.at(b) == null && b.getType() == Material.OXIDIZED_COPPER_CHEST,
+                "empty public storage remains as ordinary blocks");
     }
     void publicClockRollback() throws Exception {
         var owner = player("Early");
@@ -451,9 +537,15 @@ public class DeathChestCheck {
         box.setItem(0, ItemStack.of(Material.DIAMOND, 4));
         time.instant = time.instant.minus(Duration.ofHours(1));
         require(!graves.protectedBlock(b) && !graves.intersects(world, s.bounds()), "public stays public");
-        click(owner, b);
-        require(owner.getInventory().getItem(0).equals(ItemStack.of(Material.DIAMOND, 4)) && box.isEmpty()
-                        && graves.at(b) == null, "public click after clock rollback cannot replay escrow");
+        try (var menus = mockStatic(DeathChestMenu.class)) {
+            var chest = (Chest) b.getState(false);
+            click(owner, b);
+            menus.verify(() -> DeathChestMenu.openPublic(owner, chest));
+        }
+        require(owner.getInventory().isEmpty() && box.getItem(0).equals(ItemStack.of(Material.DIAMOND, 4)),
+                "public click after clock rollback cannot replay escrow or automatically move items");
+        box.clear();
+        graves.reload();
     }
 
     public interface LockPlugin extends org.bukkit.plugin.Plugin {
@@ -702,9 +794,12 @@ public class DeathChestCheck {
             check.fallback();
             out.println("PASS failed placement, death-screen disconnect, respawn, occupied slots, partial recovery, "
                         + "retry and keepInventory");
+            check.selectedStacks();
+            out.println("PASS stack selection, odd splits, gear metadata, partial and full storage, quick recovery");
+            check.legacyPairs();
+            out.println("PASS legacy pair repair, lock exclusion and ordinary neighbour isolation");
             check.expiry();
-            out.println("PASS 72-hour boundary, public native copper chest, overflow, cached chunk handoff and public "
-                        + "claim");
+            out.println("PASS 72-hour boundary, timed double chest, saved public handoff and manual opening");
             check.publicClockRollback();
             check.lockChanges();
             out.println("PASS LWC API fixture for unavailable storage, locked overflow and restored access");

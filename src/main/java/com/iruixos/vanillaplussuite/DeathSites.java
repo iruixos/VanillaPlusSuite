@@ -99,7 +99,11 @@ final class DeathSites {
 
     private boolean allowed(World world, DeathGrave.Site site) {
         BoundingBox box = site.bounds();
-        if (plugin.hasProtectedDeathChests(world, box)) return false;
+        return !plugin.hasProtectedDeathChests(world, box) && externalAccess(world, site);
+    }
+
+    boolean externalAccess(World world, DeathGrave.Site site) {
+        BoundingBox box = site.bounds();
         for (String name : new String[] {"MarkAndMantle", "WayBridge", "Nexora", "WorldGuard", "LWC"}) {
             Plugin other = plugin.getServer().getPluginManager().getPlugin(name);
             if (other == null) continue;

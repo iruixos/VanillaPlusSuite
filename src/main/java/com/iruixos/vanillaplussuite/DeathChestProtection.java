@@ -4,7 +4,7 @@ import com.destroystokyo.paper.event.block.BlockDestroyEvent;
 import io.papermc.paper.event.entity.ItemTransportingEntitySortEvent;
 import io.papermc.paper.event.entity.ItemTransportingEntityValidateTargetEvent;
 import java.util.List;
-import org.bukkit.Material;
+import org.bukkit.Tag;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
@@ -66,13 +66,15 @@ final class DeathChestProtection implements Listener {
             e.setCancelled(true);
             return;
         }
-        if (b.getBlockData() instanceof Chest) {
-            for (BlockFace f : List.of(BlockFace.NORTH, BlockFace.SOUTH, BlockFace.WEST, BlockFace.EAST))
-                if (graves.deathContainer(b.getRelative(f)) && b.getRelative(f).getType() == b.getType()
-                        && guarded(b.getRelative(f))) {
+        // Different ages and waxed variants can also connect to a copper chest.
+        if (Tag.COPPER_CHESTS.isTagged(b.getType())) {
+            for (BlockFace f : List.of(BlockFace.NORTH, BlockFace.SOUTH, BlockFace.WEST, BlockFace.EAST)) {
+                Block neighbour = b.getRelative(f);
+                if (graves.deathContainer(neighbour) && guarded(neighbour)) {
                     e.setCancelled(true);
                     return;
                 }
+            }
         }
     }
     @EventHandler(ignoreCancelled = true)
@@ -119,17 +121,8 @@ final class DeathChestProtection implements Listener {
     }
     @EventHandler(ignoreCancelled = true)
     public void form(BlockFormEvent e) {
-        var b = e.getBlock();
-        if (guarded(b) && !(graves.deathContainer(b) && ages(b.getType(), e.getNewState().getType())))
-            e.setCancelled(true);
-    }
-    static boolean ages(Material before, Material after) {
-        return switch (before) {
-            case COPPER_CHEST -> after == Material.EXPOSED_COPPER_CHEST;
-            case EXPOSED_COPPER_CHEST -> after == Material.WEATHERED_COPPER_CHEST;
-            case WEATHERED_COPPER_CHEST -> after == Material.OXIDIZED_COPPER_CHEST;
-            default -> false;
-        };
+        // A random tick must never advance one half ahead of the real-time schedule.
+        if (guarded(e.getBlock()) || graves.deathContainer(e.getBlock())) e.setCancelled(true);
     }
     @EventHandler(priority = EventPriority.HIGHEST)
     public void golemTarget(ItemTransportingEntityValidateTargetEvent e) {

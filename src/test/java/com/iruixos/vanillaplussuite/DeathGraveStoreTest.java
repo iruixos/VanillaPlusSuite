@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
+import org.bukkit.Material;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -38,6 +39,24 @@ class DeathGraveStoreTest {
         assertTrue(loaded.containsAll(List.of(inventory, chest)));
         store.delete(chest.id());
         assertTrue(Files.exists(dir.resolve(inventory.id() + ".yml")));
+    }
+
+    @Test void copperFollowsRealElapsedTimeAndTheSavedPublicDeadline() {
+        var g = grave(site());
+        long day = java.time.Duration.ofDays(1).toMillis();
+        assertEquals(Material.COPPER_CHEST, g.copperAt(g.created() - 1));
+        assertEquals(Material.COPPER_CHEST, g.copperAt(g.created()));
+        assertEquals(Material.COPPER_CHEST, g.copperAt(g.created() + day - 1));
+        assertEquals(Material.EXPOSED_COPPER_CHEST, g.copperAt(g.created() + day));
+        assertEquals(Material.EXPOSED_COPPER_CHEST, g.copperAt(g.created() + 2 * day - 1));
+        assertEquals(Material.WEATHERED_COPPER_CHEST, g.copperAt(g.created() + 2 * day));
+        assertEquals(Material.WEATHERED_COPPER_CHEST, g.copperAt(g.expires() - 1));
+        assertTrue(g.privateAt(g.expires() - 1));
+        assertEquals(Material.OXIDIZED_COPPER_CHEST, g.copperAt(g.expires()));
+        assertFalse(g.privateAt(g.expires()));
+        assertEquals(Material.OXIDIZED_COPPER_CHEST, g.copperAt(g.expires() + day));
+        var released = g.change(g.site(), g.items(), null, true);
+        assertEquals(Material.OXIDIZED_COPPER_CHEST, released.copperAt(g.created()));
     }
 
     private void rejected(String key, Object value) throws Exception {

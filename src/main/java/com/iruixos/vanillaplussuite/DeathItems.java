@@ -68,6 +68,21 @@ final class DeathItems {
         return new Transfer(slots, List.copyOf(rest), moved);
     }
 
+    // Manual recovery only moves the selected amount into storage. Keep the original
+    // equipment slot on any remainder in case the owner later chooses quick recovery.
+    static Transfer take(PlayerInventory inventory, List<Drop> drops, int index, boolean half) {
+        var selected = drops.get(index);
+        int amount = selected.item().getAmount();
+        int requested = half ? amount / 2 + amount % 2 : amount;
+        var transfer = plan(inventory, List.of(new Drop(selected.item().asQuantity(requested), -1)), false);
+        if (transfer.moved() == 0) return new Transfer(transfer.contents(), drops, 0);
+        var rest = new ArrayList<>(drops);
+        int left = amount - transfer.moved();
+        if (left == 0) rest.remove(index);
+        else rest.set(index, new Drop(selected.item().asQuantity(left), selected.slot()));
+        return new Transfer(transfer.contents(), List.copyOf(rest), transfer.moved());
+    }
+
     private static boolean empty(ItemStack item) {
         return item == null || item.isEmpty();
     }

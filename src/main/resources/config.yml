@@ -70,8 +70,9 @@ grave-coordinates:
   send-on-death: false
 
 # Owner-only for 72 real hours. Right-click the container or supporting glowstone to recover.
-# All storage starts as unwaxed copper and ages naturally. Copper golems skip death chests.
-# Additional copper chests hold overflow when an unclaimed grave becomes public.
+# Sneak and right-click for stack-by-stack recovery. Only the owner can use it.
+# Copper at death, exposed at 24h, weathered at 48h, oxidized and public at 72h.
+# Pairs form double chests. Public chests open normally. Copper golems skip marked chests.
 # Disabling new graves leaves existing claims available. Use /vps recover to find them.
 # Back up death-chests/, player data and worlds together.
 death-chests:

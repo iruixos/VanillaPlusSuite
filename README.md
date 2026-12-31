@@ -21,9 +21,9 @@
 
 Recover equipment from a private copper chest, spot ripe crops, protect pets and give new players a clickable handbook. Server owners can configure these features individually.
 
-**VanillaPlusSuite 1.6.5** runs on **Paper 26.4.1** with **Java 25**. Tested on build 88 beta. Players can use a vanilla **Minecraft Java Edition 26.4.1** client.
+**VanillaPlusSuite 1.6.6** runs on **Paper 26.4.1** with **Java 25**. Tested on build 88 beta. Players can use a vanilla **Minecraft Java Edition 26.4.1** client.
 
-[Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Fences and walls](#fences-and-walls) · [Bottle recipe](#bottles-o-enchanting) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.5.md)
+[Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Fences and walls](#fences-and-walls) · [Bottle recipe](#bottles-o-enchanting) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.6.md)
 
 <img src="assets/section-divider.svg" alt="" width="100%" />
 
@@ -37,7 +37,7 @@ Recover equipment from a private copper chest, spot ripe crops, protect pets and
 | **Item Frame Lock** | Requires sneaking to rotate occupied item frames; optionally requires sneaking to break them. |
 | **Iron Door & Trapdoor Interaction** | Lets players right-click iron doors and optionally iron trapdoors, with sound effects, redstone safeguards, and optional timed auto-close. |
 | **Grave Coordinates** | Privately sends the player's death world and XYZ coordinates after respawn. Does not teleport or recover items. |
-| **Death Chests** | Holds the player's dropped items in a private copper death chest for 72 hours. Right-click the chest or its glowstone to recover what fits. |
+| **Death Chests** | Keeps drops private for 72 hours. Right-click for quick recovery or sneak and right-click to choose stacks. The copper shows how much time has passed. |
 | **Inventory Totems** | Optionally lets a spare Totem of Undying in the hotbar or main inventory save a player when neither hand holds one. |
 | **Tool Durability Warning** | Warns when tool durability drops below a configurable percentage. Does not repair items. |
 | **Sign Editing Utilities** | Adds permission-controlled sign colours, RGB hex colours, glow controls, and styling commands, with ownership, waxed-sign, and WayBridge safeguards. |
@@ -66,15 +66,23 @@ For manual installs, keep a matching `.jar.sig` beside each JAR, including Vanil
 
 ### Death chests
 
-When a player dies with item drops, the suite looks for a clear, loaded site near the death. It places an unwaxed copper chest on glowstone and adds more chests if needed. Two waxed signs show the player, server time, cause and the matching epitaph. Right-click a sign to read the full message. Copper ages naturally.
+When a player dies with item drops, the suite looks for a clear, loaded site nearby. A single copper chest on glowstone holds up to 27 stacks. A full inventory, including worn gear and the offhand, fits in one double chest. Both halves open the same 54 slots. Extra drops use additional pairs and a final single chest if needed. Two waxed signs show the player, server time, cause and matching epitaph. Right-click a sign to read the full message.
+
+| At death | 24 hours | 48 hours | 72 hours |
+| :---: | :---: | :---: | :---: |
+| ![Copper](assets/death-chests/copper.png) | ![Exposed](assets/death-chests/exposed.png) | ![Weathered](assets/death-chests/weathered.png) | ![Oxidized](assets/death-chests/oxidized.png) |
+| Copper · Private | Exposed · Private | Weathered · Private | Oxidized · Public |
+
+Both halves follow real time since death. The stage catches up when a chunk loads or the server restarts. Random ticks have no effect on marked chests. An upgrade preserves the original deadline and joins eligible matching singles from the same grave. [See the recovery screens](RELEASE-NOTES-1.6.6.md#choose-what-to-take).
 
 | Situation | How to recover items |
 | --- | --- |
-| First 72 real hours | Only the owner can recover items. Right-click any chest or its glowstone with the main hand. Previously worn armor and the offhand return to free slots. Existing equipment stays in place. |
+| Owner · Quick recovery | While standing during the first 72 real hours, right-click either half or the glowstone below it. Recover everything that fits. Previously worn armor and offhand items return to free equipment slots. Existing equipment stays in place. |
+| Owner · Choose items | Sneak and right-click the chest or its glowstone. Left-click a stack to take it or right-click to take half, rounded up. These items go to storage. The screen accepts withdrawals only and closes when protection expires. |
 | Inventory full | Make room and click again. The grave keeps the remainder. After the last private claim the markers disappear. |
 | No safe site | By default, items return after respawn or the next living login. Make room and use `/vps recover` to collect anything left. |
 | Chest location forgotten | `/vps recover` lists your physical graves privately. Travel to the chest to claim it. |
-| At or after 72 hours | The remaining items move into ordinary chest inventories when the chunk is loaded. Anyone with access can collect or break them. Hoppers can transfer items. Empty public chests and their glowstone remain as ordinary blocks. |
+| At or after 72 hours | The remaining items move into ordinary chests when the chunk is loaded. Right-clicking opens the normal chest screen for everyone with access, standing or sneaking. Opening it never moves or equips items. Players can take or deposit items, and hoppers can transfer them. Empty public chests and their glowstone remain as ordinary blocks. |
 
 Experience stays under Paper's control. The suite respects cancelled deaths and keep-inventory. Copper golems skip marked chests. Disabling the module stops new captures while outstanding claims remain available. A public chest stays public if the server clock moves backwards.
 
@@ -319,11 +327,11 @@ The suite runs on its own. It integrates with WayBridge, Nexora, Mark & Mantle, 
 
 ## Installation and updating
 
-This release includes a detached Ed25519 signature. For a manual install, keep `vanillaplussuite-1.6.5.jar.sig` beside `vanillaplussuite-1.6.5.jar` in `plugins/` for VanillaPlusSuite’s verified plugin list. [iruixos Courier](https://github.com/iruixos/Courier) verifies and retains the signature when it stages an update.
+This release includes a detached Ed25519 signature. For a manual install, keep `vanillaplussuite-1.6.6.jar.sig` beside `vanillaplussuite-1.6.6.jar` in `plugins/` for VanillaPlusSuite’s verified plugin list. [iruixos Courier](https://github.com/iruixos/Courier) verifies and retains the signature when it stages an update.
 
 1. Stop Paper and back up the worlds, player data and complete `plugins/VanillaPlusSuite/` directory together. Keep the previous JAR outside the plugins folder.
-2. Put **one** copy of `vanillaplussuite-1.6.5.jar` in `plugins/`. Keep the existing data directory on upgrades.
-3. Start Paper. Confirm the startup banner reports 1.6.5 and review any warnings before admitting players.
+2. Put **one** copy of `vanillaplussuite-1.6.6.jar` in `plugins/`. Keep the existing data directory on upgrades.
+3. Start Paper. Confirm the startup banner reports 1.6.6 and review any warnings before admitting players.
 4. Review `config.yml`, `config-deathmessages.yml` and the sample chapters under `welcomebook/`. Use `/vps reload` after changing settings. Restart Paper for JAR upgrades.
 
 Existing values and custom death messages carry forward. Missing options are added during migration. Existing YAML files are backed up before a migration changes them. If a reload rejects either configuration file, correct the reported setting and try again. The previous working settings remain active.
@@ -342,10 +350,10 @@ python3 tools/verify-release.py
 For release preparation, run the following in a clean checkout of `main` with Python 3.10 or later.
 
 ```bash
-python3 tools/verify-release.py --build --tag release-1.6.5
+python3 tools/verify-release.py --build --tag release-1.6.6
 ```
 
-This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.5.jar` and `target/vanillaplussuite-1.6.5-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
+This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.6.jar` and `target/vanillaplussuite-1.6.6-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
 
 <img src="assets/section-divider.svg" alt="" width="100%" />
 

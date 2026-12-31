@@ -1,13 +1,18 @@
 package com.iruixos.vanillaplussuite;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.util.BoundingBox;
 
 record DeathGrave(UUID id, UUID owner, String name, long created, long expires, String date, String cause,
         String message, Site site, List<DeathItems.Drop> items, Delivery delivery, boolean released) {
+    private static final long DAY = Duration.ofDays(1).toMillis();
+    static final long PROTECTION = 3 * DAY;
+
     record Delivery(UUID player, UUID receipt, List<DeathItems.Drop> remaining) {}
     record Site(UUID world, int x, int y, int z, int boxes) {
         Site {
@@ -37,6 +42,14 @@ record DeathGrave(UUID id, UUID owner, String name, long created, long expires, 
 
     boolean privateAt(long now) {
         return !released && now < expires;
+    }
+    // The saved deadline, not random ticks or chunk uptime, decides when the grave is public.
+    Material copperAt(long now) {
+        if (!privateAt(now)) return Material.OXIDIZED_COPPER_CHEST;
+        long age = Math.max(created, now) - created;
+        if (age >= 2 * DAY) return Material.WEATHERED_COPPER_CHEST;
+        if (age >= DAY) return Material.EXPOSED_COPPER_CHEST;
+        return Material.COPPER_CHEST;
     }
     DeathGrave change(Site at, List<DeathItems.Drop> loot, Delivery pending, boolean publicChest) {
         return new DeathGrave(id, owner, name, created, expires, date, cause, message, at, loot, pending, publicChest);

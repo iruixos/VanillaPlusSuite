@@ -11,6 +11,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.*;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.*;
 import org.bukkit.event.player.*;
 import org.bukkit.event.world.*;
 import org.bukkit.inventory.*;
@@ -43,6 +44,7 @@ final class DeathChests implements Listener {
     // A chunk may already contain real loot before Paper has saved it. This is separate from the
     // durable released flag so a crash before the chunk save can still replay the escrow.
     private final Set<UUID> liveHandoffs = new HashSet<>();
+    private final Map<UUID, DeathChestMenu> recovery = new HashMap<>();
     private final Map<PlayerDeathEvent, Capture> captures = new WeakHashMap<>();
     private DateTimeFormatter date;
     private BukkitTask task;
@@ -72,6 +74,7 @@ final class DeathChests implements Listener {
         }, 1L, 20L);
     }
     void reload() {
+        closeRecoveries();
         var config = plugin.getConfig();
         markers.reload(enabled() || hasSites());
         inventoryFallback = !"vanilla-drops".equalsIgnoreCase(config.getString("death-chests.fallback", "inventory"));
@@ -85,6 +88,7 @@ final class DeathChests implements Listener {
     }
     void stop() {
         if (task != null) task.cancel();
+        closeRecoveries();
         markers.stop();
     }
     boolean enabled() {
@@ -225,7 +229,7 @@ final class DeathChests implements Listener {
         if (site == null && !inventoryFallback) return;
         long now = clock.millis();
         var g = new DeathGrave(UUID.randomUUID(), p.getUniqueId(), p.getName(), now,
-                now + Duration.ofHours(72).toMillis(), date.format(Instant.ofEpochMilli(now)), line.cause(),
+                now + DeathGrave.PROTECTION, date.format(Instant.ofEpochMilli(now)), line.cause(),
                 line.text(), site, items, null, false);
         try {
             save(g); // Escrow exact Paper item bytes before consuming even one event drop.
@@ -311,6 +315,7 @@ final class DeathChests implements Listener {
         if (g == null || graves.get(g.id()) != g || g.site() == null) return;
         World w = Bukkit.getWorld(g.site().world());
         if (!g.site().loaded(w)) {
+            closeRecovery(g.id());
             loadedSites.remove(g.id());
             return;
         }
@@ -329,7 +334,16 @@ final class DeathChests implements Listener {
                     g = completeDelivery(g, received);
                 }
             }
-            if (handedOff(w, g)) {
+            long now = clock.millis();
+            boolean published = handedOff(w, g);
+            boolean expired = !reserved(g, now);
+            var menu = recovery.get(g.id());
+            if (menu != null && (menu.grave() != g || published || expired
+                    || !menu.open() || !menu.inReach())) {
+                closeRecovery(g.id());
+                if (graves.get(g.id()) != g) return;
+            }
+            if (published) {
                 if (!g.released()) liveHandoffs.add(g.id());
                 // A receipt read from disk proves that vanilla saved both the item inventories and their receipt in
                 // this chunk.
@@ -342,15 +356,28 @@ final class DeathChests implements Listener {
                     finish(g);
                     return;
                 }
+                // Also repair marked public chests written by older versions. Real
+                // inventories and the chunk receipt remain the source of truth.
+                if (display && markers.intact(w, g)) {
+                    markers.syncStage(w, g, Material.OXIDIZED_COPPER_CHEST);
+                    markers.joinLegacyPairs(w, g, sites);
+                }
             } else if (g.items().isEmpty()) {
                 finish(g);
                 return;
             } else if (!markers.intact(w, g)) {
                 returnToOwner(w, g);
                 return;
-            } else if (!reserved(g, clock.millis())) {
-                release(w, g);
+            } else {
+                markers.syncStage(w, g, g.copperAt(now));
+                if (display || expired) markers.joinLegacyPairs(w, g, sites);
                 if (graves.get(g.id()) != g) return;
+                if (expired) {
+                    release(w, g);
+                    if (graves.get(g.id()) != g) return;
+                    if (menu != null && menu.player.isOnline())
+                        PluginMessages.send(menu.player, "Protection has ended. Reopen the chest to use it normally.");
+                }
             }
             if (display) markers.display(w, g, handedOff(w, g));
         } catch (IOException | RuntimeException e) {
@@ -358,6 +385,7 @@ final class DeathChests implements Listener {
         }
     }
     private void returnToOwner(World w, DeathGrave g) throws IOException {
+        closeRecovery(g.id());
         markers.clean(w, g, false);
         save(g.change(null, g.items(), null, false));
         Player p = Bukkit.getPlayer(g.owner());
@@ -385,6 +413,7 @@ final class DeathChests implements Listener {
         }
     }
     private void finish(DeathGrave g) throws IOException {
+        closeRecovery(g.id());
         World w = g.site() == null ? null : Bukkit.getWorld(g.site().world());
         if (g.site() != null) {
             if (!g.site().loaded(w)) return;
@@ -404,6 +433,7 @@ final class DeathChests implements Listener {
         if (regions.isEmpty()) return;
         for (var id : regions.getOrDefault(Region.of(e.getChunk()), Set.of())) {
             loadedSites.remove(id);
+            closeRecovery(id);
             markers.hide(id);
         }
     }
@@ -456,12 +486,21 @@ final class DeathChests implements Listener {
         // A protection listener can synchronously change the record while checking access.
         if (graves.get(g.id()) != g || !p.getWorld().getUID().equals(g.site().world())) return;
         try {
-            if (!privateClaim) {
-                refresh(g, false, false);
-                g = graves.get(g.id());
-                if (g != null && g.site() != null && handedOff(b.getWorld(), g)) takePublic(p, g);
-            } else if (g.delivery() == null || p.getUniqueId().equals(g.delivery().player()))
-                claim(p, g);
+            Block chest = b.getY() == g.site().y() ? b : b.getRelative(BlockFace.UP);
+            if (!privateClaim || !reserved(g, clock.millis()) || handedOff(b.getWorld(), g)) {
+                if (!handedOff(b.getWorld(), g)) {
+                    refresh(g, false, false);
+                    g = graves.get(g.id());
+                }
+                // Use the actual chest menu on either half, even while sneaking with an
+                // item in hand. Paper checks locks and fires the regular inventory events.
+                if (g != null && g.site() != null && handedOff(b.getWorld(), g)
+                        && chest.getState(false) instanceof Chest box && markers.owned(box, g))
+                    DeathChestMenu.openPublic(p, box);
+            } else if (g.delivery() == null || p.getUniqueId().equals(g.delivery().player())) {
+                if (p.isSneaking()) openRecovery(p, chest, settle(g, p));
+                else claim(p, g);
+            }
         } catch (IOException | RuntimeException ex) {
             error("Claiming death chest", ex);
         }
@@ -497,6 +536,17 @@ final class DeathChests implements Listener {
                     : "Your inventory is full. Make room and right-click the death chest again.");
             return;
         }
+        g = deliver(p, g, transfer);
+        if (g.site() != null) celebrate(p, g);
+        PluginMessages.send(p,
+                g.items().isEmpty()        ? "Your death items have been recovered."
+                        : g.site() == null ? "Recovered what fits. Make room and use /vps recover for the rest."
+                                           : "Recovered what fits. Right-click the chest again when you have room.");
+        if (g.items().isEmpty()) finish(g);
+    }
+
+    // Quick and selective recovery share the same crash-safe inventory receipt.
+    private DeathGrave deliver(Player p, DeathGrave g, DeathItems.Transfer transfer) throws IOException {
         var delivery = new DeathGrave.Delivery(p.getUniqueId(), UUID.randomUUID(), transfer.remaining());
         g = g.change(g.site(), g.items(), delivery, false);
         save(g);
@@ -509,49 +559,102 @@ final class DeathChests implements Listener {
             p.getPersistentDataContainer().remove(receipt(g));
             throw e;
         }
-        g = settle(g, p);
-        if (g.site() != null) celebrate(p, g);
-        PluginMessages.send(p,
-                g.items().isEmpty()        ? "Your death items have been recovered."
-                        : g.site() == null ? "Recovered what fits. Make room and use /vps recover for the rest."
-                                           : "Recovered what fits. Right-click the chest again when you have room.");
-        if (g.items().isEmpty()) finish(g);
+        return settle(g, p);
     }
-    private void takePublic(Player p, DeathGrave g) throws IOException {
-        World w = p.getWorld();
-        var boxes = markers.inventories(w, g);
-        List<DeathItems.Drop> contents = new ArrayList<>();
-        var equipment = new ArrayList<>(g.items().stream().filter(d -> d.slot() >= 36).toList());
-        for (var box : boxes)
-            for (ItemStack item : box.getContents()) {
-                if (item == null || item.isEmpty()) continue;
-                var worn = equipment.stream().filter(d -> d.item().isSimilar(item)).findFirst().orElse(null);
-                if (worn != null) equipment.remove(worn);
-                contents.add(new DeathItems.Drop(item, worn == null ? -1 : worn.slot()));
-            }
-        var transfer = DeathItems.plan(p.getInventory(), contents, owner(p, g));
-        if (transfer.moved() == 0) {
-            PluginMessages.send(p, "There is no room to collect more items.");
+
+    private void openRecovery(Player p, Block chest, DeathGrave g) throws IOException {
+        if (g.items().isEmpty()) {
+            finish(g);
             return;
         }
-        var old = p.getInventory().getContents();
-        var originals = boxes.stream().map(Inventory::getContents).toList();
-        try {
-            for (var box : boxes) box.clear();
-            int n = 0;
-            for (var drop : transfer.remaining()) {
-                boxes.get(n / 27).setItem(n % 27, drop.item());
-                n++;
-            }
-            p.getInventory().setContents(transfer.contents());
-        } catch (RuntimeException e) {
-            p.getInventory().setContents(old);
-            for (int i = 0; i < boxes.size(); i++) boxes.get(i).setContents(originals.get(i));
-            throw e;
+        if (!markers.intact(p.getWorld(), g)) return;
+        closeRecovery(g.id());
+        var menu = new DeathChestMenu(p, chest, g);
+        if (menu.getInventory().isEmpty()) {
+            PluginMessages.send(p, "The remaining items are in the earlier chests.");
+            return;
         }
-        celebrate(p, g);
-        PluginMessages.send(p, "Collected the available death chest items that fit.");
-        if (transfer.remaining().isEmpty()) finish(g);
+        if (p.openInventory(menu.getInventory()) == null || !menu.open()) return;
+        recovery.put(g.id(), menu);
+        PluginMessages.send(p, "Left-click to take a stack or right-click for half. You can’t deposit items here.");
+    }
+    private void closeRecoveries() {
+        for (var id : Set.copyOf(recovery.keySet())) closeRecovery(id);
+    }
+    private void closeRecovery(UUID id) {
+        var menu = recovery.remove(id);
+        if (menu == null) return;
+        menu.getInventory().clear();
+        if (menu.open()) menu.player.closeInventory();
+    }
+    @EventHandler
+    public void close(InventoryCloseEvent e) {
+        if (!recovery.isEmpty() && e.getInventory().getHolder(false) instanceof DeathChestMenu menu
+                && menu.player == e.getPlayer()) {
+            recovery.remove(menu.grave().id(), menu);
+            menu.getInventory().clear();
+        }
+    }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void drag(InventoryDragEvent e) {
+        if (recovery.isEmpty()) return;
+        var top = e.getInventory();
+        if (top.getHolder(false) instanceof DeathChestMenu
+                && e.getRawSlots().stream().anyMatch(slot -> slot < top.getSize()))
+            e.setCancelled(true);
+    }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void select(InventoryClickEvent e) {
+        if (recovery.isEmpty()) return;
+        var top = e.getInventory();
+        if (!(top.getHolder(false) instanceof DeathChestMenu menu)) return;
+        int slot = e.getRawSlot();
+        var click = e.getClick();
+        boolean simple = click == ClickType.LEFT || click == ClickType.RIGHT;
+        // Allow ordinary rearrangement below. Block shift deposits, hotbar swaps,
+        // double-click collection, drops, creative cloning and all direct edits above.
+        if (slot >= top.getSize() && simple && e.getAction() != InventoryAction.COLLECT_TO_CURSOR
+                && e.getAction() != InventoryAction.MOVE_TO_OTHER_INVENTORY) return;
+        e.setCancelled(true);
+        int index = menu.index(slot);
+        if (index < 0 || !simple || menu.player != e.getWhoClicked() || !e.getCursor().isEmpty()) return;
+        var selected = menu.grave().items().get(index);
+        // Finish Paper's cancelled inventory transaction before writing player data or
+        // closing the screen. Revalidate the specific stack when this callback runs.
+        Bukkit.getScheduler().runTask(plugin, () -> withdraw(menu, slot, selected, click == ClickType.RIGHT));
+    }
+    private void withdraw(DeathChestMenu menu, int slot, DeathItems.Drop selected, boolean half) {
+        var g = menu.grave();
+        var p = menu.player;
+        int index = menu.index(slot);
+        if (recovery.get(g.id()) != menu || !menu.open() || index < 0
+                || g.items().get(index) != selected || !p.getItemOnCursor().isEmpty()) return;
+        try {
+            if (!owner(p, g) || !menu.inReach() || !sites.mayClaim(p, g.site())
+                    || recovery.get(g.id()) != menu || graves.get(g.id()) != g
+                    || !reserved(g, clock.millis()) || handedOff(p.getWorld(), g) || !markers.intact(p.getWorld(), g)) {
+                closeRecovery(g.id());
+                return;
+            }
+            var transfer = DeathItems.take(p.getInventory(), g.items(), index, half);
+            if (transfer.moved() == 0) {
+                PluginMessages.send(p, "Make room in your inventory to take this stack.");
+                return;
+            }
+            var next = deliver(p, g, transfer);
+            menu.update(slot, next);
+            if (next.items().isEmpty()) {
+                finish(next);
+                celebrate(p, next);
+                PluginMessages.send(p, "Your death items have been recovered.");
+            } else if (menu.getInventory().isEmpty()) {
+                closeRecovery(g.id());
+                PluginMessages.send(p, "Reopen the first chest to recover the rest.");
+            }
+        } catch (IOException | RuntimeException ex) {
+            closeRecovery(g.id());
+            error("Recovering a death chest stack", ex);
+        }
     }
     private void celebrate(Player player, DeathGrave grave) {
         var site = grave.site();
@@ -629,7 +732,9 @@ final class DeathChests implements Listener {
                 } else if (command) {
                     var world = Bukkit.getWorld(site.world());
                     PluginMessages.send(p, "Death chest in " + (world == null ? site.world() : world.getName())
-                            + " at " + site.x() + ", " + site.y() + ", " + site.z() + ".");
+                            + " at " + site.x() + ", " + site.y() + ", " + site.z() + "."
+                            + (reserved(g, clock.millis()) ? " Sneak and right-click to choose items."
+                                                         : " Protection has ended."));
                 }
             } catch (IOException | RuntimeException e) {
                 failed = true;

@@ -4,7 +4,9 @@ import java.util.*;
 import net.kyori.adventure.text.Component;
 import org.bukkit.*;
 import org.bukkit.block.*;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Directional;
+import org.bukkit.block.data.type.Chest.Type;
 import org.bukkit.block.sign.Side;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.persistence.PersistentDataType;
@@ -47,8 +49,10 @@ final class DeathMarkers {
         try {
             for (int i = 0; i < s.boxes(); i++) {
                 Block chest = s.chest(world, i);
-                setNew(chest.getRelative(BlockFace.DOWN), Material.GLOWSTONE, originals);
-                setNew(chest, Material.COPPER_CHEST, originals);
+                setNew(chest.getRelative(BlockFace.DOWN), Material.GLOWSTONE.createBlockData(), originals);
+                var data = Material.COPPER_CHEST.createBlockData();
+                orient(data, i, s.boxes());
+                setNew(chest, data, originals);
                 stamp((Container) chest.getState(), grave);
             }
             display(world, grave, false);
@@ -59,11 +63,55 @@ final class DeathMarkers {
             throw failure;
         }
     }
-    private void setNew(Block b, Material type, List<BlockState> originals) {
+    // Face the clear approach to the south, away from the signs. Minecraft's RIGHT
+    // half then connects east, and LEFT connects west. Both blocks keep their own IDs.
+    private static void orient(BlockData data, int index, int boxes) {
+        var chest = (org.bukkit.block.data.type.Chest) data;
+        chest.setFacing(BlockFace.SOUTH);
+        if (index % 2 == 1) chest.setType(Type.LEFT);
+        else chest.setType(index + 1 < boxes ? Type.RIGHT : Type.SINGLE);
+    }
+    private void setNew(Block b, BlockData data, List<BlockState> originals) {
         if (!b.isEmpty()) throw new IllegalStateException("Death chest site occupied");
         originals.add(b.getState());
-        b.setType(type, false);
+        b.setBlockData(data, false);
     }
+
+    // Copper variants share their block entity. Copy the state's facing, half and
+    // waterlogging, suppressing neighbour updates while the pair changes together.
+    void syncStage(World w, DeathGrave g, Material stage) {
+        for (int i = 0; i < g.site().boxes(); i++) {
+            Block b = g.site().chest(w, i);
+            if (b.getType() == stage || !DeathSites.copper(b.getType()) || !owned(b, g)) continue;
+            var target = stage.createBlockData();
+            b.getBlockData().copyTo(target);
+            b.setBlockData(target, false);
+        }
+    }
+
+    // Older releases placed two independent singles. Never connect by proximity alone.
+    void joinLegacyPairs(World w, DeathGrave g, DeathSites sites) {
+        var s = g.site();
+        for (int i = 0; i + 1 < s.boxes(); i += 2) {
+            Block west = s.chest(w, i), east = s.chest(w, i + 1);
+            if (!DeathSites.copper(west.getType()) || west.getType() != east.getType()
+                    || !(west.getBlockData() instanceof org.bukkit.block.data.type.Chest a)
+                    || !(east.getBlockData() instanceof org.bukkit.block.data.type.Chest b)
+                    || a.getType() != Type.SINGLE || b.getType() != Type.SINGLE
+                    || !canJoin(west, g) || !canJoin(east, g) || !sites.externalAccess(w, s)) continue;
+            orient(a, i, s.boxes());
+            orient(b, i + 1, s.boxes());
+            west.setBlockData(a, false);
+            east.setBlockData(b, false);
+        }
+    }
+    private boolean canJoin(Block block, DeathGrave grave) {
+        return block.getRelative(BlockFace.DOWN).getType() == Material.GLOWSTONE
+                && block.getState(false) instanceof Chest chest && owned(chest, grave)
+                && !chest.isLocked() && chest.getBlockInventory().getViewers().isEmpty();
+    }
+
+    // Escrow and public handoff always count physical 27-slot halves exactly once.
     List<Inventory> inventories(World w, DeathGrave g) {
         List<Inventory> result = new ArrayList<>();
         for (int i = 0; i < g.site().boxes(); i++) {
@@ -106,7 +154,7 @@ final class DeathMarkers {
             hide(g.id());
             return;
         }
-        if (hologramDisplay && show(g, main.getLocation().add(.5, 3, .5))) {
+        if (hologramDisplay && show(g, main.getLocation().add(g.site().boxes() * .5, 3, .5))) {
             removeSigns(w, g);
         } else {
             boolean hadHologram = holograms.contains(g.id());
