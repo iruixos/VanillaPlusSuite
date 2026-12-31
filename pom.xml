@@ -2,13 +2,13 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.iruixos</groupId>
   <artifactId>vanillaplussuite</artifactId>
-  <version>1.6.4</version>
+  <version>1.6.5</version>
   <packaging>jar</packaging>
 
   <properties>
     <maven.compiler.release>25</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <project.build.outputTimestamp>2026-12-30T19:48:08Z</project.build.outputTimestamp>
+    <project.build.outputTimestamp>2026-12-31T01:28:03Z</project.build.outputTimestamp>
     <paper.version>26.4.1.build.88-beta</paper.version>
     <mockito.version>5.20.0</mockito.version>
   </properties>

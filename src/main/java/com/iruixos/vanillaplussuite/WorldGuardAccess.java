@@ -47,18 +47,24 @@ final class WorldGuardAccess {
                 == com.sk89q.worldguard.protection.flags.StateFlag.State.ALLOW);
     }
 
-    static boolean allowsSignEdit(Player player, Block sign) {
+    static boolean allowsBlockEdit(Player player, Block block) {
         var local = WorldGuardPlugin.inst().wrapPlayer(player);
         var platform = WorldGuard.getInstance().getPlatform();
-        if (platform.getGlobalStateManager().get(BukkitAdapter.adapt(sign.getWorld())).signChestProtection
-                && sign.getState() instanceof org.bukkit.block.Sign state) {
+        var world = BukkitAdapter.adapt(block.getWorld());
+        boolean fence = block.getBlockData() instanceof org.bukkit.block.data.type.Fence;
+        if (!fence && platform.getGlobalStateManager().get(world).signChestProtection
+                && block.getState() instanceof org.bukkit.block.Sign state) {
             String marker = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
                     .serialize(state.getSide(org.bukkit.block.sign.Side.FRONT).line(0));
             if ("[Lock]".equalsIgnoreCase(marker)) return false;
         }
-        // This command writes the sign immediately, even on the same tick as a region edit.
-        return platform.getSessionManager().hasBypass(local, BukkitAdapter.adapt(sign.getWorld()))
-                || new RegionQuery(new QueryCache()).testBuild(BukkitAdapter.adapt(sign.getLocation()), local, Flags.BLOCK_PLACE);
+        // Check current build rights, including region edits made this tick.
+        if (platform.getSessionManager().hasBypass(local, world)) return true;
+        var query = new RegionQuery(new QueryCache());
+        var location = BukkitAdapter.adapt(block.getLocation());
+        // Opening a passable gap also needs permission to remove part of a barrier.
+        return query.testBuild(location, local, Flags.BLOCK_PLACE)
+                && (!fence || query.testBuild(location, local, Flags.BLOCK_BREAK));
     }
     private WorldGuardAccess() {}
 }

@@ -11,29 +11,47 @@ final class FenceWallShape {
     static final List<BlockFace> SIDES = List.of(NORTH, EAST, SOUTH, WEST);
     private FenceWallShape() {}
 
-    record Result(int owned, boolean changed) {}
+    // A player can also detach a face placed by a map maker. Remember it separately
+    // so reconnecting or disabling never transfers its ownership to the suite.
+    record State(int added, int hidden, boolean detached) {
+        static final State DEFAULT = new State(0, 0, false);
+
+        boolean hasChanges() { return (added | hidden) != 0; }
+
+        State toggle() {
+            return new State(added, hidden, !detached);
+        }
+    }
+
+    record Result(State state, boolean changed) {}
 
     /**
-     * Only claim faces the suite actually adds. Retain the record at unloaded seams.
-     * A replacement log, gate or other ordinary neighbour gets vanilla's own result.
+     * Retain both kinds of changes at unloaded seams. A replacement log, gate
+     * or other ordinary neighbour gets vanilla's own result.
      */
-    static Result apply(Fence fence, int owned, int walls, int air, int unloaded, boolean enabled) {
-        int keep = owned & unloaded;
+    static Result apply(Fence fence, State previous, int walls, int air, int unloaded, boolean enabled) {
+        if (!enabled && !previous.hasChanges()) return new Result(previous, false);
+        int added = previous.added & unloaded;
+        int hidden = previous.hidden & unloaded;
         boolean changed = false;
         for (int i = 0; i < SIDES.size(); i++) {
             BlockFace side = SIDES.get(i);
             int bit = 1 << i;
-            if (enabled && (walls & bit) != 0) {
-                if (!fence.hasFace(side)) {
-                    fence.setFace(side, true);
+            if ((walls & bit) != 0) {
+                boolean present = fence.hasFace(side);
+                boolean original = (previous.hidden & bit) != 0 || (present && (previous.added & bit) == 0);
+                boolean wanted = enabled ? !previous.detached : original;
+                if (wanted && !original) added |= bit;
+                if (!wanted && original) hidden |= bit;
+                if (present != wanted) {
+                    fence.setFace(side, wanted);
                     changed = true;
-                    keep |= bit;
-                } else keep |= owned & bit;
-            } else if ((owned & bit & (walls | air)) != 0 && fence.hasFace(side)) {
+                }
+            } else if ((previous.added & bit & air) != 0 && fence.hasFace(side)) {
                 fence.setFace(side, false);
                 changed = true;
             }
         }
-        return new Result(keep, changed);
+        return new Result(new State(added, hidden, previous.detached), changed);
     }
 }

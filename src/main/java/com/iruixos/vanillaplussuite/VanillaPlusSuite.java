@@ -401,14 +401,14 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         }
     }
 
-    private boolean allowsSignEdit(Player player, Block block) {
+    boolean allowsBlockEdit(Player player, Block block) {
         for (String provider : List.of("WorldGuard", "LWC")) {
             Plugin installed = getServer().getPluginManager().getPlugin(provider);
             if (installed == null) continue;
             if (!installed.isEnabled()) return false;
             try {
                 if (provider.equals("WorldGuard")) {
-                    if (!WorldGuardAccess.allowsSignEdit(player, block)) return false;
+                    if (!WorldGuardAccess.allowsBlockEdit(player, block)) return false;
                 } else {
                     Object lwc = installed.getClass().getMethod("getLWC").invoke(installed);
                     Object protection = lwc.getClass().getMethod("findProtection", Location.class).invoke(lwc, block.getLocation());
@@ -416,7 +416,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
                             .getMethod("canAccessProtection", Player.class, Block.class).invoke(lwc, player, block))) return false;
                 }
             } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
-                if (unavailableProtection.add(provider)) getLogger().warning("Sign edits blocked: " + provider + " check failed: " + error);
+                if (unavailableProtection.add(provider)) getLogger().warning("Block edits blocked: " + provider + " check failed: " + error);
                 return false;
             }
         }
@@ -530,7 +530,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         // WayBridge's immutable registered warp signs take precedence over
         // VanillaPlusSuite ownership and even its administrative override.
         if (!canModifyWithWayBridge(block, player, true)) return true;
-        if (!allowsSignEdit(player, block)) {
+        if (!allowsBlockEdit(player, block)) {
             message(player, "Protection at this location does not allow you to edit the sign."); return true;
         }
         if (sign.isWaxed()) { message(player, "This sign is waxed and cannot be edited."); return true; }

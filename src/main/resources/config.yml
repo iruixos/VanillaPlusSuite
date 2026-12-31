@@ -89,6 +89,7 @@ inventory-totems:
   enabled: false
 
 # Join fences and walls side by side, including existing builds as chunks load.
+# Sneak and right-click a fence with an empty main hand to detach or rejoin all its walls.
 # Enable with true and /vps reload. Set false to remove the suite's joins as chunks load.
 fence-wall-connections:
   enabled: false
