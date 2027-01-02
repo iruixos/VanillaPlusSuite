@@ -1,5 +1,6 @@
 package com.iruixos.vanillaplussuite;
 
+import io.papermc.paper.event.player.PlayerOpenSignEvent;
 import org.bukkit.*;
 import org.bukkit.block.*;
 import org.bukkit.block.data.Bisected;
@@ -401,7 +402,28 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
         }
     }
 
+    boolean allowsBookLight(Block block) {
+        return BuildAccess.allowed(getServer(), null, block.getLocation())
+                && worldGuardAllows(() -> WorldGuardAccess.allowsBookLight(block));
+    }
+
+    boolean allowsMobTag(Player player, org.bukkit.entity.LivingEntity mob) {
+        return worldGuardAllows(() -> WorldGuardAccess.allowsEntityUse(player, mob));
+    }
+
+    private boolean worldGuardAllows(java.util.function.BooleanSupplier query) {
+        var guard = getServer().getPluginManager().getPlugin("WorldGuard");
+        if (guard == null) return true;
+        try {
+            return guard.isEnabled() && query.getAsBoolean();
+        } catch (RuntimeException | LinkageError error) {
+            if (unavailableProtection.add("WorldGuard")) getLogger().warning("WorldGuard check failed: " + error);
+            return false;
+        }
+    }
+
     boolean allowsBlockEdit(Player player, Block block) {
+        if (!BuildAccess.allowed(getServer(), player, block.getLocation())) return false;
         for (String provider : List.of("WorldGuard", "LWC")) {
             Plugin installed = getServer().getPluginManager().getPlugin(provider);
             if (installed == null) continue;
@@ -411,6 +433,7 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
                     if (!WorldGuardAccess.allowsBlockEdit(player, block)) return false;
                 } else {
                     Object lwc = installed.getClass().getMethod("getLWC").invoke(installed);
+                    if (DeathSites.lockDatabase(lwc) == null) return false;
                     Object protection = lwc.getClass().getMethod("findProtection", Location.class).invoke(lwc, block.getLocation());
                     if (protection != null && !Boolean.TRUE.equals(lwc.getClass()
                             .getMethod("canAccessProtection", Player.class, Block.class).invoke(lwc, player, block))) return false;
@@ -913,22 +936,19 @@ public final class VanillaPlusSuite extends JavaPlugin implements Listener, Comm
             message(e.getPlayer(),"Low durability: "+item.getType().name().toLowerCase(Locale.ROOT).replace('_',' ')+" ("+remaining+"/"+max+").");
     }
     @EventHandler(priority=EventPriority.MONITOR, ignoreCancelled=true)
-    public void recordSignOwner(SignChangeEvent event) {
-        if (!on("sign-editing") || !canModifyWithWayBridge(event.getBlock(), null, false)) return;
-        Block block = event.getBlock();
-        Material type = block.getType();
-        var side = event.getSide();
-        var lines = List.copyOf(event.lines());
-        UUID owner = event.getPlayer().getUniqueId();
-        Bukkit.getScheduler().runTask(this, () -> {
-            if (event.isCancelled() || !block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
-                    || block.getType() != type || !(block.getState() instanceof Sign sign)
-                    || !sign.getSide(side).lines().equals(lines) || !canModifyWithWayBridge(block, null, false)) return;
-            var data = sign.getPersistentDataContainer();
-            if (data.has(signOwnerKey)) return;
-            data.set(signOwnerKey, PersistentDataType.STRING, owner.toString());
-            sign.update(false, false);
-        });
+    public void recordSignOwner(PlayerOpenSignEvent event) {
+        // SignChangeEvent also fires for later edits on either face. Only Paper's
+        // placement editor establishes who placed the sign. Never adopt old signs.
+        if (event.getCause() != PlayerOpenSignEvent.Cause.PLACE || event.isCancelled() || !on("sign-editing")) return;
+        Sign placed = event.getSign();
+        if (!placed.isPlaced() || placed.isWaxed()) return;
+        Block block = placed.getBlock();
+        if (!canModifyWithWayBridge(block, null, false) || !allowsBlockEdit(event.getPlayer(), block)
+                || !(block.getState() instanceof Sign sign) || sign.isWaxed()) return;
+        var data = sign.getPersistentDataContainer();
+        if (data.has(signOwnerKey)) return;
+        data.set(signOwnerKey, PersistentDataType.STRING, event.getPlayer().getUniqueId().toString());
+        sign.update(false, false);
     }
 
     private static final LegacyComponentSerializer SIGN_TEXT = LegacyComponentSerializer.builder()

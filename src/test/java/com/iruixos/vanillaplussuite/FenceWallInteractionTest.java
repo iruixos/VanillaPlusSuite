@@ -78,13 +78,16 @@ class FenceWallInteractionTest {
     }
 
     public interface LockPlugin extends Plugin { Locks getLWC(); }
+    public interface LockDatabase { boolean isConnectionUsable(); }
     public interface Locks {
+        LockDatabase getPhysicalDatabase();
         Object findProtection(Location where);
         boolean canAccessProtection(Player who, Block block);
     }
 
     @Test void optionalProtectionChecksApplyToTheClickedFence() {
         var target = mock(Block.class);
+        insideBorder(target);
         var server = mock(Server.class);
         var plugins = mock(PluginManager.class);
         var suite = mock(VanillaPlusSuite.class, CALLS_REAL_METHODS);
@@ -98,6 +101,13 @@ class FenceWallInteractionTest {
         assertFalse(suite.allowsBlockEdit(player, target));
         when(provider.isEnabled()).thenReturn(true);
         when(provider.getLWC()).thenReturn(locks);
+        assertFalse(suite.allowsBlockEdit(player, target));
+        var database = mock(LockDatabase.class);
+        when(locks.getPhysicalDatabase()).thenReturn(database);
+        assertFalse(suite.allowsBlockEdit(player, target));
+        verify(locks, never()).findProtection(any());
+        when(database.isConnectionUsable()).thenReturn(true);
+        assertTrue(suite.allowsBlockEdit(player, target));
         when(locks.findProtection(target.getLocation())).thenReturn(new Object());
         assertFalse(suite.allowsBlockEdit(player, target));
         when(locks.canAccessProtection(player, target)).thenReturn(true);
@@ -118,5 +128,39 @@ class FenceWallInteractionTest {
     void ignoreAirPhysicalAndLeftClicks(Action action) {
         when(event.getAction()).thenReturn(action);
         assertEquals(action == Action.RIGHT_CLICK_BLOCK, toggleGesture(event));
+    }
+
+    @Test void lightPlacementAndMobTagsFailClosedWhenInstalledGuardIsUnavailable() {
+        var server = mock(Server.class);
+        var plugins = mock(PluginManager.class);
+        var guard = mock(Plugin.class);
+        var block = mock(Block.class);
+        insideBorder(block);
+        var mob = mock(org.bukkit.entity.LivingEntity.class);
+        var suite = mock(VanillaPlusSuite.class, CALLS_REAL_METHODS);
+        doReturn(server).when(suite).getServer();
+        when(server.getPluginManager()).thenReturn(plugins);
+        assertTrue(suite.allowsBookLight(block));
+        assertTrue(suite.allowsMobTag(player, mob));
+        when(plugins.getPlugin("WorldGuard")).thenReturn(guard);
+        assertFalse(suite.allowsBookLight(block));
+        assertFalse(suite.allowsMobTag(player, mob));
+        when(guard.isEnabled()).thenReturn(true);
+        try (var access = mockStatic(WorldGuardAccess.class)) {
+            access.when(() -> WorldGuardAccess.allowsBookLight(block)).thenReturn(false, true);
+            access.when(() -> WorldGuardAccess.allowsEntityUse(player, mob)).thenReturn(false, true);
+            assertFalse(suite.allowsBookLight(block));
+            assertFalse(suite.allowsMobTag(player, mob));
+            assertTrue(suite.allowsBookLight(block));
+            assertTrue(suite.allowsMobTag(player, mob));
+        }
+    }
+
+    static void insideBorder(Block block) {
+        var world = mock(org.bukkit.World.class);
+        var border = mock(org.bukkit.WorldBorder.class);
+        when(block.getLocation()).thenReturn(new Location(world, 0, 70, 0));
+        when(world.getWorldBorder()).thenReturn(border);
+        when(border.isInside(any())).thenReturn(true);
     }
 }

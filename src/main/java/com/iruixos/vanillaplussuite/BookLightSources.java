@@ -81,7 +81,8 @@ final class BookLightSources implements Listener {
         for (Player player : Bukkit.getOnlinePlayers()) {
             Location loc = player.getLocation();
             if (held && (book.isOfficial(player.getInventory().getItemInMainHand())
-                    || book.isOfficial(player.getInventory().getItemInOffHand()))) add.accept(loc.clone().add(0, 0.1, 0));
+                    || book.isOfficial(player.getInventory().getItemInOffHand()))
+                    && AfkDetection.publiclyVisible(player)) add.accept(loc.clone().add(0, 0.1, 0));
             if (!(shelves || lecterns || dropped || frames || displays)) continue;
             int x = loc.getBlockX(), z = loc.getBlockZ();
             for (int cx = (x-radius)>>4; cx <= (x+radius)>>4; cx++)

@@ -168,7 +168,7 @@ final class WelcomeBookLight implements Listener {
             if (owned.contains(cell) || !Integer.valueOf(level).equals(durable.get(cell))
                     || (outstanding!=null && !Integer.valueOf(level).equals(writing.get(cell)))) continue;
             Block b = block(cell);
-            if (b == null || b.getType()!=Material.AIR || excluded(b)) continue;
+            if (b == null || b.getType()!=Material.AIR || excluded(b) || !plugin.allowsBookLight(b)) continue;
             Light data = (Light)Bukkit.createBlockData(Material.LIGHT);
             data.setLevel(level);
             mark(b,level);

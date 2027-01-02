@@ -11,6 +11,18 @@ import org.bukkit.entity.Player;
 
 /** Loaded only when the optional WorldGuard provider is active. */
 final class WorldGuardAccess {
+    static boolean allowsBookLight(Block block) {
+        // Shelved and dropped books have no authenticated actor. Never borrow a nearby player's rights.
+        var visitor = com.sk89q.worldguard.protection.association.Associables.constant(
+                com.sk89q.worldguard.domains.Association.NON_MEMBER);
+        return new RegionQuery(new QueryCache()).testBuild(
+                BukkitAdapter.adapt(block.getLocation()), visitor, Flags.BLOCK_PLACE);
+    }
+
+    static boolean allowsEntityUse(Player player, org.bukkit.entity.LivingEntity target) {
+        return WorldGuardPlugin.inst().createProtectionQuery().testEntityInteract(player, target);
+    }
+
     static boolean allowsDeathClaim(Player player, DeathGrave.Site site) {
         var provider = WorldGuardPlugin.inst();
         var local = provider.wrapPlayer(player);

@@ -40,6 +40,7 @@ final class AfkDetection implements Listener {
     private boolean movement, looking;
     private double movementThresholdSquared;
     private final Set<UUID> afk = new HashSet<>();
+    private final Set<UUID> privateAfk = new HashSet<>();
     // Manual /afk history is independent from natural inactivity detection.
     private final Map<UUID, ManualCooldown> manualCooldowns = new HashMap<>();
 
@@ -76,7 +77,7 @@ final class AfkDetection implements Listener {
             if (player != null) clearAfk(player, false);
         }
         ownedTeams.values().forEach(OwnedTeam::release);
-        ownedTeams.clear(); tabNames.clear(); afk.clear(); lastActivity.clear();
+        ownedTeams.clear(); tabNames.clear(); afk.clear(); privateAfk.clear(); lastActivity.clear();
     }
 
     private void checkPlayers() {
@@ -166,6 +167,12 @@ final class AfkDetection implements Listener {
     private void setAfk(Player player) {
         UUID uuid = player.getUniqueId();
         if (!afk.add(uuid)) return;
+        // The main scoreboard and announcements are global. Neither can safely
+        // name someone hidden from even one recipient.
+        if (!publiclyVisible(player)) {
+            privateAfk.add(uuid);
+            return;
+        }
         String marker = plugin.getConfig().getString("afk-detection.display.marker", "[AFK]");
         NamedTextColor nameColor = color("name-color", NamedTextColor.DARK_GRAY);
         Component label = Component.text(marker, color("marker-color", NamedTextColor.YELLOW));
@@ -192,16 +199,34 @@ final class AfkDetection implements Listener {
         announce(player, "broadcast-on-afk", "afk", "&7[Vanilla+] &e{player} &7is now AFK.");
     }
 
-    /** Announcements occur only for actual returns, never during cleanup or disconnect. */
-    private void clearAfk(Player player, boolean announceReturn) {
+    static boolean publiclyVisible(Player player) {
+        return Bukkit.getOnlinePlayers().stream().allMatch(viewer -> viewer == player || viewer.canSee(player));
+    }
+
+    @EventHandler public void onHide(PlayerHideEntityEvent event) {
+        if (event.getEntity() instanceof Player hidden && afk.contains(hidden.getUniqueId())) {
+            privateAfk.add(hidden.getUniqueId());
+            removeDisplay(hidden);
+        }
+    }
+
+    private void removeDisplay(Player player) {
         UUID uuid = player.getUniqueId();
-        if (!afk.remove(uuid)) return;
         TabName tab = tabNames.remove(uuid);
         if (tab != null && tab.applied().equals(player.playerListName())) player.playerListName(tab.before());
         OwnedTeam team = ownedTeams.remove(uuid);
         if (team != null) team.release();
+    }
+
+    /** Announcements occur only for actual returns, never during cleanup or disconnect. */
+    private void clearAfk(Player player, boolean announceReturn) {
+        UUID uuid = player.getUniqueId();
+        if (!afk.remove(uuid)) return;
+        boolean wasPrivate = privateAfk.remove(uuid);
+        removeDisplay(player);
         if (announceReturn) {
-            announce(player, "broadcast-on-return", "return", "&7[Vanilla+] &e{player} &7is no longer AFK.");
+            if (!wasPrivate && publiclyVisible(player))
+                announce(player, "broadcast-on-return", "return", "&7[Vanilla+] &e{player} &7is no longer AFK.");
             if (plugin.getConfig().getBoolean("afk-detection.messages.notify-on-return", true)) {
                 String format = plugin.getConfig().getString("afk-detection.messages.private-return", "&7[Vanilla+] &eYour AFK status has been cleared.");
                 PluginMessages.send(player, formatMessage(format, player));

@@ -17,6 +17,7 @@ class ModuleRegressionTest {
         bytes[bytes.length - 1] = 12;
         String stored = ArmoredElytras.packPaperBytes(bytes);
         assertTrue(stored.startsWith("nbt1:"));
+        new java.io.DataOutputStream(new ByteArrayOutputStream()).writeUTF(stored);
         assertArrayEquals(bytes, Base64.getDecoder().decode(stored.substring(5)));
         assertThrows(IOException.class, () -> ArmoredElytras.packPaperBytes(new byte[bytes.length + 1]));
         assertThrows(IOException.class, () -> ArmoredElytras.decode("nbt1:" + "A".repeat(200_004)));

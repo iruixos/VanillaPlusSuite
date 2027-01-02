@@ -76,7 +76,7 @@ public final class MobSilencing implements Listener {
         removeAllIndicators();
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onNameTagUse(PlayerInteractEntityEvent event) {
         if (event.getHand() != EquipmentSlot.HAND) return;
         if (!(event.getRightClicked() instanceof LivingEntity mob)
@@ -102,6 +102,7 @@ public final class MobSilencing implements Listener {
 
         // Never pass these special tags to vanilla name-changing mechanics.
         event.setCancelled(true);
+        if (!plugin.allowsMobTag(player, mob)) return;
         boolean managed = mob.getPersistentDataContainer().has(silenceKey, PersistentDataType.BYTE);
         if (silencing) {
             if (managed || mob.isSilent()) {

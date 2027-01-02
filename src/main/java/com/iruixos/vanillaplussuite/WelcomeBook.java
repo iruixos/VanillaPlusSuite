@@ -901,7 +901,9 @@ final class WelcomeBook implements Listener {
             case "give" -> {
                 if (args.length != 3) { PluginMessages.send(sender, "Usage: /vps book give <online-player>"); return; }
                 Player target = Bukkit.getPlayerExact(args[2]);
-                if (target == null) { PluginMessages.send(sender, "Player must be online."); return; }
+                if (target == null || sender instanceof Player viewer && !viewer.canSee(target)) {
+                    PluginMessages.send(sender, "Player must be online."); return;
+                }
                 if (!active()) { PluginMessages.send(sender, "Welcome Book is not ready."); return; }
                 if (give(target)) PluginMessages.send(sender, "Gave a Welcome Book to " + target.getName() + ".");
                 else PluginMessages.send(sender, "Inventory full; configure drop-if-inventory-full or free space.");
@@ -924,7 +926,9 @@ final class WelcomeBook implements Listener {
             return options.stream().filter(option -> option.startsWith(prefix)).sorted().toList();
         }
         if (args.length == 3 && args[1].equalsIgnoreCase("give") && admin)
-            return Bukkit.getOnlinePlayers().stream().map(Player::getName)
+            return Bukkit.getOnlinePlayers().stream()
+                    .filter(target -> !(sender instanceof Player viewer) || viewer.canSee(target))
+                    .map(Player::getName)
                     .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(args[2].toLowerCase(Locale.ROOT)))
                     .sorted(String.CASE_INSENSITIVE_ORDER).toList();
         return List.of();

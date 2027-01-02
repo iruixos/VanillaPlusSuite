@@ -1,6 +1,7 @@
 package com.iruixos.vanillaplussuite;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -15,6 +16,7 @@ import org.bukkit.event.inventory.*;
 import org.bukkit.event.player.*;
 import org.bukkit.event.world.*;
 import org.bukkit.inventory.*;
+import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.BoundingBox;
@@ -259,9 +261,8 @@ final class DeathChests implements Listener {
         event.getDrops().clear();
     }
     private boolean emergencyReturn(PlayerDeathEvent event, DeathGrave g) {
-        var data = event.getEntity().getPersistentDataContainer();
-        String previous = data.get(emergency, PersistentDataType.STRING);
         try {
+            String previous = emergencyData(event.getEntity().getPersistentDataContainer(), emergency);
             List<DeathItems.Drop> all = new ArrayList<>(readEmergency(previous));
             all.addAll(g.items());
             writeEmergency(event.getEntity(), all);
@@ -279,14 +280,42 @@ final class DeathChests implements Listener {
         return DeathGraveStore.readItems(y, "return");
     }
     private void writeEmergency(Player p, List<DeathItems.Drop> items) {
-        var data = p.getPersistentDataContainer();
         if (items.isEmpty()) {
-            data.remove(emergency);
+            p.getPersistentDataContainer().remove(emergency);
             return;
         }
         var y = new YamlConfiguration();
         DeathGraveStore.writeItems(y, "return", items);
-        data.set(emergency, PersistentDataType.STRING, y.saveToString());
+        setEmergency(p.getPersistentDataContainer(), emergency, y.saveToString());
+    }
+
+    // Earlier versions stored ASCII YAML as an NBT string. Longer strings do not survive a save.
+    // Refuse unreadable or excessive records before replacing a receipt or consuming death drops.
+    private static final int MAX_EMERGENCY = 2 * 1024 * 1024;
+
+    static String emergencyData(PersistentDataContainer data, NamespacedKey key) {
+        if (!data.has(key)) return null;
+        if (data.has(key, PersistentDataType.STRING)) {
+            String value = data.get(key, PersistentDataType.STRING);
+            if (value != null && !value.isBlank() && value.length() <= MAX_EMERGENCY) return value;
+        } else if (data.has(key, PersistentDataType.BYTE_ARRAY)) {
+            byte[] bytes = data.get(key, PersistentDataType.BYTE_ARRAY);
+            if (bytes != null && bytes.length > 0 && bytes.length <= MAX_EMERGENCY)
+                return new String(bytes, StandardCharsets.UTF_8);
+        }
+        throw new IllegalStateException("Invalid emergency death record");
+    }
+
+    static void setEmergency(PersistentDataContainer data, NamespacedKey key, String value) {
+        if (value == null) {
+            data.remove(key);
+        } else if (value.length() <= 65_535 && value.chars().allMatch(c -> c > 0 && c < 128)) {
+            data.set(key, PersistentDataType.STRING, value);
+        } else {
+            byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+            if (bytes.length > MAX_EMERGENCY) throw new IllegalArgumentException("Emergency death record too large");
+            data.set(key, PersistentDataType.BYTE_ARRAY, bytes);
+        }
     }
     @EventHandler(priority = EventPriority.MONITOR)
     public void finalDeath(PlayerDeathEvent event) {
@@ -295,11 +324,7 @@ final class DeathChests implements Listener {
         var c = captures.remove(event);
         if (c == null) return;
         if (c.emergency()) {
-            var data = event.getEntity().getPersistentDataContainer();
-            if (c.previousEmergency() == null)
-                data.remove(emergency);
-            else
-                data.set(emergency, PersistentDataType.STRING, c.previousEmergency());
+            setEmergency(event.getEntity().getPersistentDataContainer(), emergency, c.previousEmergency());
         } else {
             var g = graves.get(c.id());
             try {
@@ -684,7 +709,7 @@ final class DeathChests implements Listener {
     }
     private boolean recoverEmergency(Player p) throws InvalidConfigurationException {
         var playerData = p.getPersistentDataContainer();
-        String extra = playerData.get(emergency, PersistentDataType.STRING);
+        String extra = emergencyData(playerData, emergency);
         if (extra == null) return false;
         var plan = DeathItems.plan(p.getInventory(), readEmergency(extra), true);
         if (plan.moved() > 0) {
@@ -694,7 +719,7 @@ final class DeathChests implements Listener {
                 writeEmergency(p, plan.remaining());
             } catch (RuntimeException failure) {
                 p.getInventory().setContents(old);
-                playerData.set(emergency, PersistentDataType.STRING, extra);
+                setEmergency(playerData, emergency, extra);
                 throw failure;
             }
             p.saveData();

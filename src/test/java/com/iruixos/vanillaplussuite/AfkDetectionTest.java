@@ -52,6 +52,32 @@ class AfkDetectionTest {
 
     @AfterEach void close() { bukkit.close(); }
 
+    @Test void hiddenPlayersKeepTheirPreferenceWithoutPublicAnnouncementsOrTeams() {
+        Player viewer = mock(Player.class);
+        bukkit.when(Bukkit::getOnlinePlayers).thenReturn(java.util.List.of(viewer, player));
+        config.set("afk-detection.messages.broadcast-on-afk", true);
+        config.set("afk-detection.messages.broadcast-on-return", true);
+        assertTrue(afk.toggleManualAfk(player).nowAfk());
+        assertTrue(afk.isAfk(id));
+        when(viewer.canSee(player)).thenReturn(true);
+        assertFalse(afk.toggleManualAfk(player).nowAfk());
+        bukkit.verify(() -> Bukkit.broadcast(any(Component.class)), never());
+        verify(board, never()).registerNewTeam(anyString());
+        verify(player, never()).playerListName(nullable(Component.class));
+    }
+
+    @Test void hidingAnAfkPlayerRemovesOnlyTheirPublicDisplay() {
+        Team team = mock(Team.class);
+        when(board.registerNewTeam(anyString())).thenReturn(team);
+        assertTrue(afk.toggleManualAfk(player).nowAfk());
+        when(board.getTeam(anyString())).thenReturn(team);
+        var event = mock(org.bukkit.event.player.PlayerHideEntityEvent.class);
+        when(event.getEntity()).thenReturn(player);
+        afk.onHide(event);
+        assertTrue(afk.isAfk(id));
+        verify(team).removeEntry("Rowan");
+    }
+
     @Test void leavesExistingTeamAndNewerTabNameAloneEvenIfTeamIdCollides() {
         Team foreign = mock(Team.class);
         when(board.getTeam(anyString())).thenReturn(foreign);

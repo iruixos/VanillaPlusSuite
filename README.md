@@ -21,9 +21,11 @@
 
 Recover equipment from a private copper chest, spot ripe crops, protect pets and give new players a clickable handbook. Server owners can configure these features individually.
 
-**VanillaPlusSuite 1.6.6** runs on **Paper 26.4.1** with **Java 25**. Tested on build 88 beta. Players can use a vanilla **Minecraft Java Edition 26.4.1** client.
+**VanillaPlusSuite 1.6.7** runs on **Paper 26.4.1** with **Java 25**. Tested on build 88 beta. Players can use a vanilla **Minecraft Java Edition 26.4.1** client.
 
-[Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Fences and walls](#fences-and-walls) · [Bottle recipe](#bottles-o-enchanting) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.6.md)
+[Published downloads](https://github.com/iruixos/VanillaPlusSuite/releases) · [Installation](#installation-and-updating) · [Fences and walls](#fences-and-walls) · [Bottle recipe](#bottles-o-enchanting) · [Death chests](#death-chests) · [Commands](#commands) · [Release notes](RELEASE-NOTES-1.6.7.md)
+
+**Security update.** Only a new sign placement can establish an owner for `/sign`. Editing either face of an untracked sign leaves it untracked. Check your backup before upgrading a server with active death chests.
 
 <img src="assets/section-divider.svg" alt="" width="100%" />
 
@@ -327,11 +329,11 @@ The suite runs on its own. It integrates with WayBridge, Nexora, Mark & Mantle, 
 
 ## Installation and updating
 
-This release includes a detached Ed25519 signature. For a manual install, keep `vanillaplussuite-1.6.6.jar.sig` beside `vanillaplussuite-1.6.6.jar` in `plugins/` for VanillaPlusSuite’s verified plugin list. [iruixos Courier](https://github.com/iruixos/Courier) verifies and retains the signature when it stages an update.
+This release includes a detached Ed25519 signature. For a manual install, keep `vanillaplussuite-1.6.7.jar.sig` beside `vanillaplussuite-1.6.7.jar` in `plugins/` for VanillaPlusSuite’s verified plugin list. [iruixos Courier](https://github.com/iruixos/Courier) verifies and retains the signature when it stages an update.
 
 1. Stop Paper and back up the worlds, player data and complete `plugins/VanillaPlusSuite/` directory together. Keep the previous JAR outside the plugins folder.
-2. Put **one** copy of `vanillaplussuite-1.6.6.jar` in `plugins/`. Keep the existing data directory on upgrades.
-3. Start Paper. Confirm the startup banner reports 1.6.6 and review any warnings before admitting players.
+2. Put **one** copy of `vanillaplussuite-1.6.7.jar` in `plugins/`. Keep the existing data directory on upgrades.
+3. Start Paper. Confirm the startup banner reports 1.6.7 and review any warnings before admitting players.
 4. Review `config.yml`, `config-deathmessages.yml` and the sample chapters under `welcomebook/`. Use `/vps reload` after changing settings. Restart Paper for JAR upgrades.
 
 Existing values and custom death messages carry forward. Missing options are added during migration. Existing YAML files are backed up before a migration changes them. If a reload rejects either configuration file, correct the reported setting and try again. The previous working settings remain active.
@@ -350,10 +352,10 @@ python3 tools/verify-release.py
 For release preparation, run the following in a clean checkout of `main` with Python 3.10 or later.
 
 ```bash
-python3 tools/verify-release.py --build --tag release-1.6.6
+python3 tools/verify-release.py --build --tag release-1.6.7
 ```
 
-This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.6.jar` and `target/vanillaplussuite-1.6.6-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
+This creates the source ZIP from the current commit, builds that ZIP and verifies the packaged resources, Java target and version. It prints the commit and SHA-256 digests for `target/vanillaplussuite-1.6.7.jar` and `target/vanillaplussuite-1.6.7-source.zip`. A conflicting local tag fails the check. Publish the verified commit and matching files together. The command leaves Git refs and the server unchanged.
 
 <img src="assets/section-divider.svg" alt="" width="100%" />
 

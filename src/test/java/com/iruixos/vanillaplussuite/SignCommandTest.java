@@ -1,5 +1,6 @@
 package com.iruixos.vanillaplussuite;
 
+import io.papermc.paper.event.player.PlayerOpenSignEvent;
 import java.util.UUID;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -47,6 +48,7 @@ class SignCommandTest {
     }
 
     @BeforeEach void setUp() throws ReflectiveOperationException {
+        FenceWallInteractionTest.insideBorder(target);
         var ownerField = VanillaPlusSuite.class.getDeclaredField("signOwnerKey");
         ownerField.setAccessible(true);
         ownerField.set(plugin, ownerKey);
@@ -69,6 +71,29 @@ class SignCommandTest {
         when(sign.getSide(Side.FRONT)).thenReturn(front);
         when(sign.getSide(Side.BACK)).thenReturn(back);
         when(sign.update(false, false)).thenReturn(true);
+    }
+
+    @Test void laterEditorsCannotClaimAnUntrackedSign() {
+        for (var cause : PlayerOpenSignEvent.Cause.values()) {
+            if (cause == PlayerOpenSignEvent.Cause.PLACE) continue;
+            plugin.recordSignOwner(new PlayerOpenSignEvent(player, sign, Side.BACK, cause));
+        }
+        var cancelled = new PlayerOpenSignEvent(player, sign, Side.FRONT, PlayerOpenSignEvent.Cause.PLACE);
+        cancelled.setCancelled(true);
+        plugin.recordSignOwner(cancelled);
+        verify(sign, never()).update(anyBoolean(), anyBoolean());
+        verify(data, never()).set(eq(ownerKey), eq(PersistentDataType.STRING), anyString());
+    }
+
+    @Test void placementRecordsThePlacerOnlyOnce() {
+        when(sign.isPlaced()).thenReturn(true);
+        when(sign.getBlock()).thenReturn(target);
+        when(data.has(ownerKey)).thenReturn(false, true);
+        var event = new PlayerOpenSignEvent(player, sign, Side.FRONT, PlayerOpenSignEvent.Cause.PLACE);
+        plugin.recordSignOwner(event);
+        plugin.recordSignOwner(event);
+        verify(data).set(ownerKey, PersistentDataType.STRING, player.getUniqueId().toString());
+        verify(sign).update(false, false);
     }
 
     @Test void signChangePreservesRichLinesWithoutAnAllowedFormattingCode() {

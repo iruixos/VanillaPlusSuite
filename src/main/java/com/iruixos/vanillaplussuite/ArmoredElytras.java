@@ -442,11 +442,15 @@ public final class ArmoredElytras implements Listener {
     }
 
     private static final String PAPER_FORMAT = "nbt1:";
-    static final int MAX_ITEM_BYTES = 150_000;
+    // The prefix and Base64 are ASCII. NBT strings have a 16-bit encoded length.
+    static final int MAX_ITEM_BYTES = (65_535 - PAPER_FORMAT.length()) / 4 * 3;
+    private static final int MAX_PREVIOUS_ITEM_BYTES = 150_000;
     private static final int MAX_LEGACY_BASE64 = 2_000_000;
 
     private static String encode(ItemStack stack) throws IOException {
-        return packPaperBytes(stack.serializeAsBytes());
+        byte[] bytes = stack.serializeAsBytes();
+        StoredItemData.check(bytes, 0, bytes.length);
+        return packPaperBytes(bytes);
     }
 
     static String packPaperBytes(byte[] encoded) throws IOException {
@@ -458,13 +462,14 @@ public final class ArmoredElytras implements Listener {
         if (data == null) throw new IOException("Missing original item");
         boolean modern = data.startsWith(PAPER_FORMAT);
         String encoded = modern ? data.substring(PAPER_FORMAT.length()) : data;
-        if (encoded.length() > (modern ? (MAX_ITEM_BYTES + 2) / 3 * 4 : MAX_LEGACY_BASE64))
+        if (encoded.length() > (modern ? (MAX_PREVIOUS_ITEM_BYTES + 2) / 3 * 4 : MAX_LEGACY_BASE64))
             throw new IOException("Oversized original item");
         byte[] bytes;
         try { bytes = Base64.getDecoder().decode(encoded); }
         catch (IllegalArgumentException invalid) { throw new IOException("Invalid original item encoding", invalid); }
         if (modern) {
-            if (bytes.length > MAX_ITEM_BYTES) throw new IOException("Oversized original item");
+            if (bytes.length > MAX_PREVIOUS_ITEM_BYTES) throw new IOException("Oversized original item");
+            StoredItemData.check(bytes, 0, bytes.length);
             try { return ItemStack.deserializeBytes(bytes); }
             catch (RuntimeException invalid) { throw new IOException("Invalid original item data", invalid); }
         }
@@ -492,7 +497,15 @@ public final class ArmoredElytras implements Listener {
                 return super.resolveObject(object);
             }
         }) {
-            stream.setObjectInputFilter(ArmoredElytras::filterLegacy);
+            // Charge repeated arrays to one budget for the whole record.
+            stream.setObjectInputFilter(new ObjectInputFilter() {
+                private long remaining = 1_500_000;
+
+                @Override public Status checkInput(FilterInfo info) {
+                    if (info.arrayLength() > 0 && (remaining -= info.arrayLength()) < 0) return Status.REJECTED;
+                    return filterLegacy(info);
+                }
+            });
             Object value = stream.readObject();
             if (!(value instanceof ItemStack stack)) throw new IOException("Invalid legacy item");
             return stack;

@@ -95,13 +95,16 @@ final class DeathGraveStore {
     static void writeItems(ConfigurationSection y, String key, List<DeathItems.Drop> items) {
         y.set(key + ".slots", items.stream().map(DeathItems.Drop::slot).toList());
         byte[] bytes = ItemStack.serializeItemsAsBytes(items.stream().map(DeathItems.Drop::item).toList());
+        checkItemFrames(bytes, items.size());
         y.set(key + ".items", Base64.getEncoder().encodeToString(bytes));
     }
     static List<DeathItems.Drop> readItems(ConfigurationSection y, String key) {
         var slots = y.getList(key + ".slots");
         if (slots == null || !slots.stream().allMatch(Integer.class::isInstance))
             throw invalid(key + ".slots");
-        byte[] bytes = Base64.getDecoder().decode(required(y, key + ".items"));
+        String encoded = required(y, key + ".items");
+        if (encoded.length() > 16 * 1024 * 1024) throw invalid("packed item size");
+        byte[] bytes = Base64.getDecoder().decode(encoded);
         checkItemFrames(bytes, slots.size());
         var items = ItemStack.deserializeItemsFromBytes(bytes);
         if (slots.size() != items.length) throw invalid(key + ".slots");
@@ -111,16 +114,23 @@ final class DeathGraveStore {
     }
 
     // Paper's v1 decoder allocates arrays from the stored lengths. Reject truncated or corrupt
-    // frames before that allocation. Paper still owns decoding of the item contents and other versions.
+    // frames before that allocation. Check writes too so a restart can always read a saved grave.
     private static void checkItemFrames(byte[] bytes, int count) {
         var input = ByteBuffer.wrap(bytes);
-        if (!input.hasRemaining()) throw invalid("packed items");
-        if (input.get() != 1) return;
+        if (!input.hasRemaining() || bytes.length > 12 * 1024 * 1024 || input.get() != 1)
+            throw invalid("packed items");
         if (input.remaining() < Integer.BYTES || input.getInt() != count) throw invalid("item count");
+        int budget = 32 * 1024 * 1024;
         for (int i = 0; i < count; i++) {
             if (input.remaining() < Integer.BYTES) throw invalid("item length");
             int length = input.getInt();
             if (length <= 0 || length > input.remaining()) throw invalid("item length");
+            try {
+                budget -= StoredItemData.check(bytes, input.position(), length);
+                if (budget < 0) throw invalid("expanded item size");
+            } catch (IOException failure) {
+                throw new IllegalArgumentException("Invalid stored death item", failure);
+            }
             input.position(input.position() + length);
         }
         if (input.hasRemaining()) throw invalid("trailing item data");

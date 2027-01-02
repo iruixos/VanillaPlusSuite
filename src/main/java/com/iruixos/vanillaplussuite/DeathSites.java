@@ -80,7 +80,7 @@ final class DeathSites {
             Material floor = chest.getRelative(0, -2, 0).getType();
             if (!floor.isOccluding() || floor == Material.MAGMA_BLOCK || !chest.isEmpty()
                     || !chest.getRelative(BlockFace.DOWN).isEmpty() || !chest.getRelative(BlockFace.UP).isEmpty()
-                    || !w.getWorldBorder().isInside(chest.getLocation()))
+                    || !BuildAccess.allowed(plugin.getServer(), null, chest.getLocation()))
                 return false;
             for (BlockFace face : SIDES) {
                 Block side = chest.getRelative(face);
@@ -145,9 +145,9 @@ final class DeathSites {
         return false;
     }
 
-    private static Object lockDatabase(Object lwc) throws ReflectiveOperationException {
+    static Object lockDatabase(Object lwc) throws ReflectiveOperationException {
         Object db = lwc.getClass().getMethod("getPhysicalDatabase").invoke(lwc);
-        return Boolean.TRUE.equals(db.getClass().getMethod("isConnectionUsable").invoke(db)) ? db : null;
+        return db != null && Boolean.TRUE.equals(db.getClass().getMethod("isConnectionUsable").invoke(db)) ? db : null;
     }
 
     boolean mayClaim(Player player, DeathGrave.Site site) {
